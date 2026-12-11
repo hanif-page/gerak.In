@@ -1,0 +1,23 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://gerak.in/schemas/workout.schema.json",
+  "title": "WorkoutSummary",
+  "type": "object",
+  "required": [
+    "id", "deviceId", "exercise", "repetitions", "duration",
+    "calories", "confidenceScore", "startTime", "endTime", "status"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string" },
+    "deviceId": { "type": "string" },
+    "exercise": { "enum": ["push-up", "jumping-jack", "squat", "rest"] },
+    "repetitions": { "type": "integer", "minimum": 0 },
+    "duration": { "type": "string", "pattern": "^\\d{2,}:\\d{2}$" },
+    "calories": { "type": ["string", "null"], "pattern": "^\\d+\\.\\d$" },
+    "confidenceScore": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+    "startTime": { "type": "string", "format": "date-time" },
+    "endTime": { "type": ["string", "null"], "format": "date-time" },
+    "status": { "enum": ["active", "completed"] }
+  }
+}

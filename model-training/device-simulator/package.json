@@ -1,0 +1,14 @@
+{
+  "name": "@gerak-in/device-simulator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone ESP32 device simulator for gerak.In (no auth, POSTs straight to the backend)",
+  "bin": { "gerak-simulator": "./index.js" },
+  "scripts": { "start": "node index.js" },
+  "engines": { "node": ">=20.19.0" },
+  "dependencies": {
+    "axios": "^1.7.9",
+    "mongodb": "^6.12.0"
+  }
+}

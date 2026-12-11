@@ -1,0 +1,20 @@
+{
+  "workout": {
+    "deviceId": "esp32-test-001",
+    "mode": "workout",
+    "exercise": "push-up",
+    "confidenceScore": 80,
+    "timestamp": "2026-12-11T08:00:00.000Z",
+    "eventId": "esp32-test-001-1",
+    "protocolVersion": "v1"
+  },
+  "normal": {
+    "deviceId": "esp32-test-001",
+    "mode": "normal",
+    "exercise": null,
+    "confidenceScore": null,
+    "timestamp": "2026-12-11T08:00:02.000Z",
+    "eventId": "esp32-test-001-2",
+    "protocolVersion": "v1"
+  }
+}

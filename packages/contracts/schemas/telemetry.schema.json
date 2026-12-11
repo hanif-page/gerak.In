@@ -1,0 +1,35 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://gerak.in/schemas/telemetry.schema.json",
+  "title": "TelemetryPayload (protocol v1)",
+  "type": "object",
+  "required": ["deviceId", "mode", "timestamp", "eventId", "protocolVersion"],
+  "additionalProperties": false,
+  "properties": {
+    "deviceId": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,64}$" },
+    "mode": { "enum": ["normal", "workout"] },
+    "exercise": { "enum": ["push-up", "jumping-jack", "squat", "rest", null], "default": null },
+    "confidenceScore": { "type": ["number", "null"], "minimum": 0, "maximum": 100, "default": null },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "eventId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^.+-[0-9]+$" },
+    "protocolVersion": { "const": "v1" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "mode": { "const": "normal" } }, "required": ["mode"] },
+      "then": {
+        "properties": {
+          "exercise": { "type": "null" },
+          "confidenceScore": { "type": "null" }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "mode": { "const": "workout" } }, "required": ["mode"] },
+      "then": {
+        "required": ["exercise"],
+        "properties": { "exercise": { "enum": ["push-up", "jumping-jack", "squat", "rest"] } }
+      }
+    }
+  ]
+}

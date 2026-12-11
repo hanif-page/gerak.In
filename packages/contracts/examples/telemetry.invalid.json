@@ -1,0 +1,9 @@
+{
+  "deviceId": "esp32-001",
+  "mode": "normal",
+  "exercise": "push-up",
+  "confidenceScore": 140,
+  "timestamp": "yesterday",
+  "eventId": "wrong-format",
+  "protocolVersion": "v2"
+}

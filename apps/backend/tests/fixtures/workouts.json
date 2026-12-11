@@ -1,0 +1,4 @@
+{
+  "start": { "deviceId": "esp32-test-001", "exercise": "push-up" },
+  "expected": { "pushUp70kg10min": "13.3", "jumpingJack70kg2min": "3.5" }
+}
