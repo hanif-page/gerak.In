@@ -10,4 +10,12 @@ coverage/
 .DS_Store
 npm-debug.log*
 
+.env
+
 model-training/mm-fit
+
+firmware/data
+
+firmware/Datasets
+
+.vscode
