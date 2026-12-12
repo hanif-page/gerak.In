@@ -2,8 +2,9 @@
  * Telemetry contract (protocol v1).
  *
  * Canonical wire names: `exercise` + `confidenceScore`.
- * - Normal Mode  -> exercise: null, confidenceScore: null
- * - Workout Mode -> exercise: one of EXERCISES, confidenceScore: 0-100 (or null if unavailable)
+ * - Normal Mode  -> exercise: "rest" | "walking", confidenceScore: null
+ * - Workout Mode -> exercise: "rest" | "walking" | "jumping-jack" | "squat", confidenceScore: 0-100 (or null on the mode-switch ACK)
+ * Both modes carry cumulative daily `steps`; workout mode also carries the live session reps.
  */
 
 // packages/contracts/src/telemetry.ts
@@ -13,9 +14,17 @@ export const PROTOCOL_VERSION = 'v1' as const;
 export const MODES = ['normal', 'workout'] as const;
 export type Mode = (typeof MODES)[number];
 
-/** Superset per backend-dev-setup.md section 13.1. */
-export const EXERCISES = ['push-up', 'jumping-jack', 'squat', 'rest'] as const;
+/** Activities the ESP32 can report in Normal Mode. */
+export const NORMAL_EXERCISES = ['rest', 'walking'] as const;
+export type NormalExercise = (typeof NORMAL_EXERCISES)[number];
+
+/** Activities the ESP32 can report in Workout Mode (TinyML). */
+export const EXERCISES = ['rest', 'walking', 'jumping-jack', 'squat'] as const;
 export type Exercise = (typeof EXERCISES)[number];
+
+/** Workout target requested from the frontend; `auto` = TinyML auto-detect. */
+export const WORKOUT_TARGET_EXERCISES = ['auto', 'jumping-jack', 'squat', 'rest'] as const;
+export type WorkoutTargetExercise = (typeof WORKOUT_TARGET_EXERCISES)[number];
 
 export type ValidationResult<T> =
   | { ok: true; value: T }
@@ -24,12 +33,16 @@ export type ValidationResult<T> =
 export interface TelemetryPayload {
   deviceId: string;
   mode: Mode;
-  exercise: Exercise | null;
+  exercise: Exercise;
   confidenceScore: number | null;
-  repetitions?: number | null;
+  /** Cumulative steps for the current day, tracked in both modes. */
+  steps: number;
+  squatReps: number;
+  jumpingJackReps: number;
+  repetitions: number | null;
   timestamp: string;
   eventId: string;
-  protocolVersion?: string;
+  protocolVersion: string;
 }
 
 export const DEVICE_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,64}$/;
@@ -42,11 +55,33 @@ export function isRecord(v: unknown): v is Record<string, unknown> {
 export function isMode(v: unknown): v is Mode {
   return typeof v === 'string' && (MODES as readonly string[]).includes(v);
 }
+export function isNormalExercise(v: unknown): v is NormalExercise {
+  return typeof v === 'string' && (NORMAL_EXERCISES as readonly string[]).includes(v);
+}
 export function isExercise(v: unknown): v is Exercise {
   return typeof v === 'string' && (EXERCISES as readonly string[]).includes(v);
 }
+export function isWorkoutTargetExercise(v: unknown): v is WorkoutTargetExercise {
+  return typeof v === 'string' && (WORKOUT_TARGET_EXERCISES as readonly string[]).includes(v);
+}
 export function isIsoTimestamp(v: unknown): v is string {
   return typeof v === 'string' && ISO_TIMESTAMP.test(v) && !Number.isNaN(Date.parse(v));
+}
+
+/** Reads an optional non-negative integer counter; pushes an error when invalid. */
+function readCounter(
+  input: Record<string, unknown>,
+  key: string,
+  max: number,
+  errors: string[],
+): number | undefined {
+  const v = input[key];
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > max) {
+    errors.push(`${key} must be an integer between 0 and ${max}`);
+    return undefined;
+  }
+  return v;
 }
 
 export function validateTelemetry(input: unknown): ValidationResult<TelemetryPayload> {
@@ -60,9 +95,18 @@ export function validateTelemetry(input: unknown): ValidationResult<TelemetryPay
   }
   if (!isMode(mode)) errors.push(`mode must be one of: ${MODES.join(', ')}`);
 
-  const exercise = input.exercise === undefined ? null : input.exercise;
-  if (exercise !== null && !isExercise(exercise)) {
-    errors.push(`exercise must be null or one of: ${EXERCISES.join(', ')}`);
+  const rawExercise = input.exercise === undefined ? null : input.exercise;
+  let exercise: Exercise = 'rest';
+  if (isMode(mode)) {
+    if (mode === 'normal') {
+      if (rawExercise === null) exercise = 'rest';
+      else if (isNormalExercise(rawExercise)) exercise = rawExercise;
+      else errors.push(`exercise must be one of: ${NORMAL_EXERCISES.join(', ')} in normal mode`);
+    } else if (isExercise(rawExercise)) {
+      exercise = rawExercise;
+    } else {
+      errors.push(`exercise is required in workout mode and must be one of: ${EXERCISES.join(', ')}`);
+    }
   }
 
   const confidenceScore = input.confidenceScore === undefined ? null : input.confidenceScore;
@@ -74,6 +118,9 @@ export function validateTelemetry(input: unknown): ValidationResult<TelemetryPay
       confidenceScore > 100)
   ) {
     errors.push('confidenceScore must be null or a number between 0 and 100');
+  }
+  if (mode === 'normal' && confidenceScore !== null) {
+    errors.push('confidenceScore must be null in normal mode');
   }
 
   if (!isIsoTimestamp(timestamp)) {
@@ -90,15 +137,10 @@ export function validateTelemetry(input: unknown): ValidationResult<TelemetryPay
     errors.push(`protocolVersion must be "${PROTOCOL_VERSION}"`);
   }
 
-  // Cross-field rules (confidence-score-elaboration.md)
-  if (isMode(mode)) {
-    if (mode === 'normal') {
-      if (exercise !== null) errors.push('exercise must be null in normal mode');
-      if (confidenceScore !== null) errors.push('confidenceScore must be null in normal mode');
-    } else if (exercise === null) {
-      errors.push('exercise is required in workout mode');
-    }
-  }
+  const steps = readCounter(input, 'steps', 1_000_000, errors) ?? 0;
+  const squatReps = readCounter(input, 'squatReps', 100_000, errors) ?? 0;
+  const jumpingJackReps = readCounter(input, 'jumpingJackReps', 100_000, errors) ?? 0;
+  const repetitionsInput = readCounter(input, 'repetitions', 200_000, errors);
 
   if (errors.length > 0) return { ok: false, errors };
 
@@ -107,8 +149,12 @@ export function validateTelemetry(input: unknown): ValidationResult<TelemetryPay
     value: {
       deviceId: deviceId as string,
       mode: mode as Mode,
-      exercise: exercise as Exercise | null,
+      exercise,
       confidenceScore: confidenceScore as number | null,
+      steps,
+      squatReps,
+      jumpingJackReps,
+      repetitions: repetitionsInput ?? (mode === 'workout' ? squatReps + jumpingJackReps : null),
       timestamp: timestamp as string,
       eventId: eventId as string,
       protocolVersion: PROTOCOL_VERSION,

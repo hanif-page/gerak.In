@@ -33,6 +33,32 @@ export default defineConfig({
       devOptions: { enabled: false },
     }),
   ],
+  // `npm run dev` talks to the local backend through the dev server (no CORS setup needed).
+  server: {
+    proxy: {
+      '/api': {
+        target: 'http://127.0.0.1:3000',
+        configure: (proxy) => {
+          proxy.on('error', () => {});
+        },
+      },
+      '/health': 'http://127.0.0.1:3000',
+      '/socket.io': {
+        target: 'http://127.0.0.1:3000',
+        ws: true,
+        configure: (proxy) => {
+          const ignore = () => {};
+          proxy.on('error', ignore);
+          proxy.on('proxyReqWs', (_proxyReq, _req, socket) => {
+            socket.on('error', ignore);
+          });
+          (proxy as unknown as NodeJS.EventEmitter).on('open', (proxySocket: NodeJS.EventEmitter) => {
+            proxySocket.on('error', ignore);
+          });
+        },
+      },
+    },
+  },
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],

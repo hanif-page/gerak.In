@@ -21,7 +21,7 @@ export function createRealtime(
   corsOrigins: string[],
 ): Realtime & { io: Server } {
   const io = new Server(httpServer, {
-    cors: { origin: corsOrigins },
+    cors: { origin: corsOrigins.includes('*') ? true : corsOrigins },
     serveClient: false,
   });
 

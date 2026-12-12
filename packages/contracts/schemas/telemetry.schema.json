@@ -8,8 +8,12 @@
   "properties": {
     "deviceId": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,64}$" },
     "mode": { "enum": ["normal", "workout"] },
-    "exercise": { "enum": ["push-up", "jumping-jack", "squat", "rest", null], "default": null },
+    "exercise": { "enum": ["rest", "walking", "jumping-jack", "squat", null], "default": null },
     "confidenceScore": { "type": ["number", "null"], "minimum": 0, "maximum": 100, "default": null },
+    "steps": { "type": "integer", "minimum": 0, "maximum": 1000000, "default": 0 },
+    "squatReps": { "type": "integer", "minimum": 0, "maximum": 100000, "default": 0 },
+    "jumpingJackReps": { "type": "integer", "minimum": 0, "maximum": 100000, "default": 0 },
+    "repetitions": { "type": ["integer", "null"], "minimum": 0, "maximum": 200000 },
     "timestamp": { "type": "string", "format": "date-time" },
     "eventId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^.+-[0-9]+$" },
     "protocolVersion": { "const": "v1" }
@@ -19,7 +23,7 @@
       "if": { "properties": { "mode": { "const": "normal" } }, "required": ["mode"] },
       "then": {
         "properties": {
-          "exercise": { "type": "null" },
+          "exercise": { "enum": ["rest", "walking", null] },
           "confidenceScore": { "type": "null" }
         }
       }
@@ -28,7 +32,7 @@
       "if": { "properties": { "mode": { "const": "workout" } }, "required": ["mode"] },
       "then": {
         "required": ["exercise"],
-        "properties": { "exercise": { "enum": ["push-up", "jumping-jack", "squat", "rest"] } }
+        "properties": { "exercise": { "enum": ["rest", "walking", "jumping-jack", "squat"] } }
       }
     }
   ]

@@ -27,6 +27,11 @@ describe('telemetry.schema.json', () => {
     expect(validateTelemetry(example).ok).toBe(false);
   });
 
+  it('rejects squat in normal mode', () => {
+    const base = readJson('examples/telemetry.normal.valid.json');
+    expect(telemetrySchema({ ...base, exercise: 'squat' })).toBe(false);
+  });
+
   it('requires null confidence in normal mode', () => {
     const base = readJson('examples/telemetry.normal.valid.json');
     expect(telemetrySchema({ ...base, confidenceScore: 80 })).toBe(false);
@@ -38,8 +43,10 @@ describe('workout.schema.json', () => {
     const completed = {
       id: '65a1b2c3d4e5f60718293a4b',
       deviceId: 'esp32-001',
-      exercise: 'push-up',
+      exercise: 'auto',
       repetitions: 20,
+      squatReps: 12,
+      jumpingJackReps: 8,
       duration: '10:00',
       calories: '13.3',
       confidenceScore: 78,
@@ -54,6 +61,6 @@ describe('workout.schema.json', () => {
   });
 
   it('rejects unknown exercise labels', () => {
-    expect(workoutSchema({ exercise: 'burpee' })).toBe(false);
+    expect(workoutSchema({ exercise: 'push-up' })).toBe(false);
   });
 });

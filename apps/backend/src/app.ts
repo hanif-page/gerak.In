@@ -20,7 +20,7 @@ export interface AppDeps {
 export function createApp({ config, realtime = createNoopRealtime() }: AppDeps): Express {
   const app = express();
   app.disable('x-powered-by');
-  app.use(cors({ origin: config.CORS_ORIGINS }));
+  app.use(cors({ origin: config.CORS_ORIGINS.includes('*') ? true : config.CORS_ORIGINS }));
   app.use(express.json({ limit: '100kb' }));
 
   app.get('/health', (_req, res) => {
@@ -28,8 +28,8 @@ export function createApp({ config, realtime = createNoopRealtime() }: AppDeps):
   });
 
   const devices = createDevicesService({ realtime });
-  const telemetry = createTelemetryService({ devices, realtime });
   const workouts = createWorkoutsService({ config, devices, realtime });
+  const telemetry = createTelemetryService({ config, devices, workouts, realtime });
 
   app.use('/api/telemetry', createTelemetryRouter(telemetry));
   app.use('/api/workouts', createWorkoutsRouter(workouts));

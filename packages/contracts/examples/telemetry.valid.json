@@ -1,8 +1,12 @@
 {
   "deviceId": "esp32-001",
   "mode": "workout",
-  "exercise": "push-up",
+  "exercise": "squat",
   "confidenceScore": 75,
+  "steps": 1204,
+  "squatReps": 6,
+  "jumpingJackReps": 0,
+  "repetitions": 6,
   "timestamp": "2026-12-11T08:00:00Z",
   "eventId": "esp32-001-1",
   "protocolVersion": "v1"

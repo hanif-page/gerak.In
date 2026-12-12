@@ -4,15 +4,17 @@
   "title": "WorkoutSummary",
   "type": "object",
   "required": [
-    "id", "deviceId", "exercise", "repetitions", "duration",
+    "id", "deviceId", "exercise", "repetitions", "squatReps", "jumpingJackReps", "duration",
     "calories", "confidenceScore", "startTime", "endTime", "status"
   ],
   "additionalProperties": false,
   "properties": {
     "id": { "type": "string" },
     "deviceId": { "type": "string" },
-    "exercise": { "enum": ["push-up", "jumping-jack", "squat", "rest"] },
+    "exercise": { "enum": ["auto", "jumping-jack", "squat", "rest"] },
     "repetitions": { "type": "integer", "minimum": 0 },
+    "squatReps": { "type": "integer", "minimum": 0 },
+    "jumpingJackReps": { "type": "integer", "minimum": 0 },
     "duration": { "type": "string", "pattern": "^\\d{2,}:\\d{2}$" },
     "calories": { "type": ["string", "null"], "pattern": "^\\d+\\.\\d$" },
     "confidenceScore": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },

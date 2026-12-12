@@ -2,8 +2,12 @@
   "workout": {
     "deviceId": "esp32-test-001",
     "mode": "workout",
-    "exercise": "push-up",
+    "exercise": "squat",
     "confidenceScore": 80,
+    "steps": 120,
+    "squatReps": 3,
+    "jumpingJackReps": 0,
+    "repetitions": 3,
     "timestamp": "2026-12-11T08:00:00.000Z",
     "eventId": "esp32-test-001-1",
     "protocolVersion": "v1"
@@ -11,8 +15,9 @@
   "normal": {
     "deviceId": "esp32-test-001",
     "mode": "normal",
-    "exercise": null,
+    "exercise": "rest",
     "confidenceScore": null,
+    "steps": 120,
     "timestamp": "2026-12-11T08:00:02.000Z",
     "eventId": "esp32-test-001-2",
     "protocolVersion": "v1"

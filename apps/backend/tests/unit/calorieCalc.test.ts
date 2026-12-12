@@ -1,6 +1,8 @@
 import { describe, expect, it } from '@jest/globals';
 import {
   calculateCalories,
+  calculateIntervalCalories,
+  jakartaDayKey,
   formatCalories,
   formatDuration,
   minutesBetween,
@@ -8,9 +10,9 @@ import {
 import workouts from '../fixtures/workouts.json' with { type: 'json' };
 
 describe('calculateCalories (fixed MET, MET x kg x min / 200)', () => {
-  it('push-up, 70 kg, 10 min -> 13.3', () => {
-    expect(formatCalories(calculateCalories('push-up', 10, 70))).toBe(
-      workouts.expected.pushUp70kg10min,
+  it('squat, 70 kg, 10 min -> 17.5', () => {
+    expect(formatCalories(calculateCalories('squat', 10, 70))).toBe(
+      workouts.expected.squat70kg10min,
     );
   });
 
@@ -20,8 +22,8 @@ describe('calculateCalories (fixed MET, MET x kg x min / 200)', () => {
     );
   });
 
-  it('squat uses MET 5.0', () => {
-    expect(calculateCalories('squat', 10, 70)).toBe(17.5);
+  it('walking uses MET 3.5', () => {
+    expect(calculateCalories('walking', 10, 70)).toBe(12.3);
   });
 
   it('rest uses MET 1.0 and unknown labels fall back to rest', () => {
@@ -30,11 +32,11 @@ describe('calculateCalories (fixed MET, MET x kg x min / 200)', () => {
   });
 
   it('zero duration gives 0.0', () => {
-    expect(formatCalories(calculateCalories('push-up', 0, 70))).toBe('0.0');
+    expect(formatCalories(calculateCalories('squat', 0, 70))).toBe('0.0');
   });
 
   it('is not pace-scaled: depends only on exercise, weight and duration', () => {
-    expect(calculateCalories('push-up', 5, 80)).toBe(calculateCalories('push-up', 5, 80));
+    expect(calculateCalories('squat', 5, 80)).toBe(calculateCalories('squat', 5, 80));
   });
 });
 
@@ -53,5 +55,20 @@ describe('minutesBetween', () => {
     const b = new Date('2026-12-11T08:10:30Z');
     expect(minutesBetween(a, b)).toBe(10.5);
     expect(minutesBetween(b, a)).toBe(0);
+  });
+});
+
+describe('calculateIntervalCalories', () => {
+  it('is unrounded so 2 s ticks can be summed (walking, 70 kg)', () => {
+    const tick = calculateIntervalCalories('walking', 2 / 60, 70);
+    expect(tick).toBeCloseTo(0.0408333, 6);
+    expect(tick * 30).toBeCloseTo(calculateIntervalCalories('walking', 1, 70), 9);
+  });
+});
+
+describe('jakartaDayKey', () => {
+  it('uses Asia/Jakarta (UTC+7) day boundaries', () => {
+    expect(jakartaDayKey(new Date('2026-12-11T16:59:59Z'))).toBe('2026-12-11');
+    expect(jakartaDayKey(new Date('2026-12-11T17:00:00Z'))).toBe('2026-12-12');
   });
 });

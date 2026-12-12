@@ -14,32 +14,50 @@ describe('validateTelemetry', () => {
     expect(r.ok).toBe(true);
   });
 
-  it('accepts a normal-mode payload with null exercise and confidence', () => {
-    const r = validateTelemetry(telemetry.normal);
-    expect(r.ok).toBe(true);
-    if (r.ok) {
-      expect(r.value.confidenceScore).toBeNull();
-      expect(r.value.exercise).toBeNull();
+  it('accepts a normal-mode payload with rest/walking and null confidence', () => {
+    for (const exercise of ['rest', 'walking']) {
+      const r = validateTelemetry({ ...telemetry.normal, exercise });
+      expect(r.ok).toBe(true);
+      if (r.ok) {
+        expect(r.value.confidenceScore).toBeNull();
+        expect(r.value.exercise).toBe(exercise);
+      }
     }
   });
 
-  it('defaults missing exercise/confidenceScore to null in normal mode', () => {
-    const { exercise: _e, confidenceScore: _c, ...rest } = telemetry.normal;
+  it('defaults a missing exercise to rest and missing confidence/counters in normal mode', () => {
+    const { exercise: _e, confidenceScore: _c, steps: _s, ...rest } = telemetry.normal;
     const r = validateTelemetry(rest);
     expect(r.ok).toBe(true);
-    if (r.ok) expect(r.value.confidenceScore).toBeNull();
+    if (r.ok) {
+      expect(r.value.exercise).toBe('rest');
+      expect(r.value.confidenceScore).toBeNull();
+      expect(r.value.steps).toBe(0);
+      expect(r.value.repetitions).toBeNull();
+    }
+  });
+
+  it('derives workout repetitions from squat + jumping-jack reps when omitted', () => {
+    const { repetitions: _r, ...rest } = telemetry.workout;
+    const r = validateTelemetry({ ...rest, squatReps: 4, jumpingJackReps: 6 });
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.value.repetitions).toBe(10);
   });
 
   it.each([
     ['non-object body', 'nope'],
     ['bad mode', { ...telemetry.workout, mode: 'sprint' }],
     ['unknown exercise', { ...telemetry.workout, exercise: 'burpee' }],
+    ['retired push-up exercise', { ...telemetry.workout, exercise: 'push-up' }],
     ['confidence > 100', { ...telemetry.workout, confidenceScore: 140 }],
     ['confidence < 0', { ...telemetry.workout, confidenceScore: -1 }],
     ['confidence not a number', { ...telemetry.workout, confidenceScore: '80' }],
     ['normal mode with a confidence score', { ...telemetry.normal, confidenceScore: 50 }],
-    ['normal mode with an exercise', { ...telemetry.normal, exercise: 'rest' }],
+    ['normal mode with squat', { ...telemetry.normal, exercise: 'squat' }],
+    ['normal mode with jumping-jack', { ...telemetry.normal, exercise: 'jumping-jack' }],
     ['workout mode without exercise', { ...telemetry.workout, exercise: null }],
+    ['negative steps', { ...telemetry.workout, steps: -1 }],
+    ['fractional reps', { ...telemetry.workout, squatReps: 1.5 }],
     ['bad timestamp', { ...telemetry.workout, timestamp: 'yesterday' }],
     ['timestamp without timezone', { ...telemetry.workout, timestamp: '2026-12-11T08:00:00' }],
     ['eventId not matching deviceId', { ...telemetry.workout, eventId: 'other-1' }],
@@ -51,8 +69,8 @@ describe('validateTelemetry', () => {
     expect(validateTelemetry(body).ok).toBe(false);
   });
 
-  it('accepts every exercise label in the superset', () => {
-    for (const exercise of ['push-up', 'jumping-jack', 'squat', 'rest']) {
+  it('accepts every workout-mode label', () => {
+    for (const exercise of ['rest', 'walking', 'jumping-jack', 'squat']) {
       expect(validateTelemetry({ ...telemetry.workout, exercise }).ok).toBe(true);
     }
   });
@@ -62,6 +80,8 @@ describe('workout / device validators', () => {
   it('validateStartWorkout', () => {
     expect(validateStartWorkout({ deviceId: 'd1', exercise: 'squat' }).ok).toBe(true);
     expect(validateStartWorkout({ deviceId: 'd1', exercise: 'walking' }).ok).toBe(false);
+    const auto = validateStartWorkout({ deviceId: 'd1' });
+    expect(auto.ok && auto.value.exercise).toBe('auto');
     expect(validateStartWorkout({}).ok).toBe(false);
   });
 
@@ -71,6 +91,8 @@ describe('workout / device validators', () => {
     expect(validateStopWorkout({ repetitions: 12 }).ok).toBe(true);
     expect(validateStopWorkout({ repetitions: -1 }).ok).toBe(false);
     expect(validateStopWorkout({ repetitions: 1.5 }).ok).toBe(false);
+    expect(validateStopWorkout({ squatReps: 3, jumpingJackReps: 4 }).ok).toBe(true);
+    expect(validateStopWorkout({ squatReps: -2 }).ok).toBe(false);
   });
 
   it('validateSetDesiredState enforces mode/exercise pairing', () => {
@@ -81,7 +103,11 @@ describe('workout / device validators', () => {
     expect(
       validateSetDesiredState({ deviceId: 'd1', desiredMode: 'normal', desiredExercise: 'rest' }).ok,
     ).toBe(false);
-    expect(validateSetDesiredState({ deviceId: 'd1', desiredMode: 'workout' }).ok).toBe(false);
+    const auto = validateSetDesiredState({ deviceId: 'd1', desiredMode: 'workout' });
+    expect(auto.ok && auto.value.desiredExercise).toBe('auto');
+    expect(
+      validateSetDesiredState({ deviceId: 'd1', desiredMode: 'workout', desiredExercise: 'push-up' }).ok,
+    ).toBe(false);
   });
 });
 

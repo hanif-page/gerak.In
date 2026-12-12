@@ -1,7 +1,7 @@
 {
   "deviceId": "esp32-001",
   "mode": "normal",
-  "exercise": "push-up",
+  "exercise": "squat",
   "confidenceScore": 140,
   "timestamp": "yesterday",
   "eventId": "wrong-format",

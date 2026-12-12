@@ -1,9 +1,9 @@
 import type {
-  Exercise,
   StartWorkoutPayload,
   StopWorkoutPayload,
   WorkoutStatus,
   WorkoutSummary,
+  WorkoutTargetExercise,
 } from '@gerak-in/contracts';
 import mongoose from 'mongoose';
 import type { AppConfig } from '../../config/index.js';
@@ -30,6 +30,17 @@ export interface WorkoutsService {
   start(payload: StartWorkoutPayload): Promise<WorkoutSummary>;
   stop(id: string, body: StopWorkoutPayload): Promise<WorkoutSummary>;
   list(query: WorkoutListQuery): Promise<WorkoutSummary[]>;
+  /** Adds one telemetry interval to the device's active session (no-op without one). */
+  recordLiveTelemetry(live: LiveTelemetry): Promise<WorkoutSummary | null>;
+}
+
+export interface LiveTelemetry {
+  deviceId: string;
+  squatReps: number;
+  jumpingJackReps: number;
+  repetitions: number;
+  /** Calories estimated for this telemetry interval (unrounded). */
+  intervalCalories: number;
 }
 
 interface Deps {
@@ -41,9 +52,13 @@ interface Deps {
 interface SessionDoc {
   _id: mongoose.Types.ObjectId;
   deviceId: string;
-  exercise: Exercise;
+  exercise: WorkoutTargetExercise;
   status: WorkoutStatus;
   repetitions: number;
+  squatReps?: number;
+  jumpingJackReps?: number;
+  liveCalories?: number;
+  telemetryCount?: number;
   durationMinutes: number;
   calories: string | null;
   confidenceScore: number | null;
@@ -64,8 +79,14 @@ export function toWorkoutSummary(doc: SessionDoc, now = new Date()): WorkoutSumm
     deviceId: doc.deviceId,
     exercise: doc.exercise,
     repetitions: doc.repetitions,
+    squatReps: doc.squatReps ?? 0,
+    jumpingJackReps: doc.jumpingJackReps ?? 0,
     duration: formatDuration(minutes),
-    calories: doc.calories,
+    // Active sessions expose the running estimate; the final value is stored on stop.
+    calories:
+      doc.status === 'active' && (doc.telemetryCount ?? 0) > 0
+        ? formatCalories(doc.liveCalories ?? 0)
+        : doc.calories,
     confidenceScore: doc.confidenceScore ?? null,
     startTime: doc.startTime.toISOString(),
     endTime: doc.endTime ? doc.endTime.toISOString() : null,
@@ -137,7 +158,21 @@ export function createWorkoutsService({ config, devices, realtime }: Deps): Work
       const durationMinutes =
         Math.round(minutesBetween(session.startTime, endTime) * 10000) / 10000;
       const weightKg = config.DEMO_WEIGHT_KG;
-      const calories = formatCalories(calculateCalories(session.exercise, durationMinutes, weightKg));
+      // Live telemetry already accumulated the per-activity MET estimate; fall back to the
+      // selected exercise (auto -> rest) only when the device never reported during the session.
+      const calories =
+        (session.telemetryCount ?? 0) > 0
+          ? formatCalories(session.liveCalories ?? 0)
+          : formatCalories(
+              calculateCalories(
+                session.exercise === 'auto' ? 'rest' : session.exercise,
+                durationMinutes,
+                weightKg,
+              ),
+            );
+      const squatReps = body.squatReps ?? session.squatReps ?? 0;
+      const jumpingJackReps = body.jumpingJackReps ?? session.jumpingJackReps ?? 0;
+      const repetitions = body.repetitions ?? squatReps + jumpingJackReps;
       const confidenceScore = await averageConfidence(session.deviceId, session.startTime, endTime);
 
       const finalized = await WorkoutSessionModel.findOneAndUpdate(
@@ -150,7 +185,9 @@ export function createWorkoutsService({ config, devices, realtime }: Deps): Work
             calories,
             confidenceScore,
             weightKg,
-            ...(body.repetitions !== undefined ? { repetitions: body.repetitions } : {}),
+            squatReps,
+            jumpingJackReps,
+            repetitions,
           },
         },
         { new: true },
@@ -171,6 +208,18 @@ export function createWorkoutsService({ config, devices, realtime }: Deps): Work
       const summary = toWorkoutSummary(finalized);
       emit('workout_stopped', summary);
       return summary;
+    },
+
+    async recordLiveTelemetry({ deviceId, squatReps, jumpingJackReps, repetitions, intervalCalories }) {
+      const doc = await WorkoutSessionModel.findOneAndUpdate(
+        { deviceId, status: 'active' },
+        {
+          $set: { squatReps, jumpingJackReps, repetitions },
+          $inc: { liveCalories: intervalCalories, telemetryCount: 1 },
+        },
+        { new: true },
+      ).lean<SessionDoc>();
+      return doc ? toWorkoutSummary(doc) : null;
     },
 
     async list({ deviceId, status, limit }) {

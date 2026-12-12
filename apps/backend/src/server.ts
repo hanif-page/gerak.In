@@ -14,7 +14,12 @@ export async function startServer() {
 
   const server = createServer();
   const realtime = createRealtime(server, config.CORS_ORIGINS);
-  server.on('request', createApp({ config, realtime }));
+  const app = createApp({ config, realtime });
+  server.on('request', (req, res) => {
+    // Socket.IO attaches its own request listener; keep Express from answering /socket.io/* with 404.
+    if (req.url?.startsWith('/socket.io')) return;
+    app(req, res);
+  });
 
   await new Promise<void>((resolve, reject) => {
     const HOST = process.env.HOST || '0.0.0.0';

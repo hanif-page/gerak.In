@@ -30,11 +30,13 @@ describe('POST /api/workouts (start)', () => {
     const res = await startWorkout().expect(201);
     expect(res.body).toMatchObject({
       deviceId,
-      exercise: 'push-up',
+      exercise: 'auto',
       status: 'active',
       calories: null,
       endTime: null,
       repetitions: 0,
+      squatReps: 0,
+      jumpingJackReps: 0,
     });
     expect(res.body.id).toMatch(/^[a-f\d]{24}$/i);
   });
@@ -44,9 +46,9 @@ describe('POST /api/workouts (start)', () => {
     const res = await request(app).get(`/api/device-status?deviceId=${deviceId}`).expect(200);
     expect(res.body).toMatchObject({
       desiredMode: 'workout',
-      desiredExercise: 'push-up',
+      desiredExercise: 'auto',
       commandStatus: 'pending',
-      command: { targetMode: 'workout', targetExercise: 'push-up' },
+      command: { targetMode: 'workout', targetExercise: 'auto' },
     });
   });
 
@@ -78,19 +80,19 @@ describe('POST /api/workouts/:id/stop', () => {
     return body.id as string;
   }
 
-  it('computes duration and calories server-side (70 kg x 10 min push-up = 13.3)', async () => {
+  it('without device telemetry, falls back to rest MET (70 kg x 10 min = 3.5)', async () => {
     const id = await startTenMinutesAgo();
     const res = await request(app).post(`/api/workouts/${id}/stop`).send({}).expect(200);
     expect(res.body).toMatchObject({
       id,
       status: 'completed',
       duration: '10:00',
-      calories: fixtures.expected.pushUp70kg10min,
+      calories: '3.5',
     });
     expect(res.body.endTime).not.toBeNull();
 
     const doc = await WorkoutSessionModel.findById(id).lean();
-    expect(doc?.calories).toBe('13.3'); // stored as a string
+    expect(doc?.calories).toBe('3.5'); // stored as a string
     expect(doc?.weightKg).toBe(70); // profile assumption persisted with the session
   });
 
@@ -108,7 +110,7 @@ describe('POST /api/workouts/:id/stop', () => {
         .send({
           deviceId,
           mode: 'workout',
-          exercise: 'push-up',
+          exercise: 'squat',
           confidenceScore: r.conf,
           timestamp: r.ts,
           eventId: `${deviceId}-${r.n}`,
@@ -124,6 +126,46 @@ describe('POST /api/workouts/:id/stop', () => {
     const id = await startTenMinutesAgo();
     const res = await request(app).post(`/api/workouts/${id}/stop`).send({}).expect(200);
     expect(res.body.confidenceScore).toBeNull();
+  });
+
+  it('accumulates live reps and per-activity MET calories from telemetry, then finalizes them on stop', async () => {
+    const id = await startTenMinutesAgo();
+    const base = Date.now() - 20_000;
+    const rows = [
+      { n: 1, exercise: 'walking', sq: 0, jj: 0 },
+      { n: 2, exercise: 'squat', sq: 1, jj: 0 },
+      { n: 3, exercise: 'squat', sq: 2, jj: 0 },
+    ];
+    for (const r of rows) {
+      const res = await request(app)
+        .post('/api/telemetry')
+        .send({
+          deviceId,
+          mode: 'workout',
+          exercise: r.exercise,
+          confidenceScore: 88,
+          steps: 10 + r.n,
+          squatReps: r.sq,
+          jumpingJackReps: r.jj,
+          timestamp: new Date(base + r.n * 2000).toISOString(),
+          eventId: `${deviceId}-${r.n}`,
+          protocolVersion: 'v1',
+        })
+        .expect(201);
+      if (r.n === 3) {
+        expect(res.body.telemetry.repetitions).toBe(2);
+      }
+    }
+    const telemetryEvents = realtime.of('workoutUpdate').filter((e) => e.kind === 'telemetry');
+    const last = telemetryEvents[telemetryEvents.length - 1];
+    expect(last.activeWorkout).toMatchObject({ id, squatReps: 2, repetitions: 2 });
+    expect(last.deviceState).toMatchObject({ dailySteps: 13, squatReps: 2 });
+
+    const res = await request(app).post(`/api/workouts/${id}/stop`).send({}).expect(200);
+    // walking 2 s (nominal) + squat 2 s + squat 2 s at 70 kg
+    const expected = (3.5 + 5 + 5) * 70 * (2 / 60) / 200;
+    expect(res.body).toMatchObject({ squatReps: 2, jumpingJackReps: 0, repetitions: 2 });
+    expect(res.body.calories).toBe(expected.toFixed(1));
   });
 
   it('accepts an optional repetitions count', async () => {

@@ -9,7 +9,15 @@ export const SOCKET_EVENTS = {
 } as const;
 
 export type WorkoutUpdateEvent =
-  | { kind: 'telemetry'; telemetry: TelemetryPayload; emittedAt: string }
+  | {
+      kind: 'telemetry';
+      telemetry: TelemetryPayload;
+      /** Device state right after this telemetry (live steps/calories/reps). */
+      deviceState?: DeviceState;
+      /** The device's active workout after this telemetry, if any. */
+      activeWorkout?: WorkoutSummary | null;
+      emittedAt: string;
+    }
   | { kind: 'workout_started' | 'workout_stopped'; workout: WorkoutSummary; emittedAt: string };
 
 export type DeviceStateUpdateEvent = DeviceState;

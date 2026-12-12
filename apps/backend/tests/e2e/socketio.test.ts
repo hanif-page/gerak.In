@@ -72,7 +72,7 @@ describe('Socket.IO', () => {
   it('broadcasts deviceStateUpdate and workout lifecycle events', async () => {
     const device = next<any>(client, 'deviceStateUpdate');
     const started = next<any>(client, 'workoutUpdate');
-    const res = await post('/api/workouts', { deviceId: 'esp32-socket-001', exercise: 'jumping-jack' });
+    const res = await post('/api/workouts', { deviceId: 'esp32-socket-001', exercise: 'auto' });
     expect(res.status).toBe(201);
     expect((await device).desiredMode).toBe('workout');
     const s = await started;

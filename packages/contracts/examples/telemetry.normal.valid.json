@@ -1,8 +1,9 @@
 {
   "deviceId": "esp32-001",
   "mode": "normal",
-  "exercise": null,
+  "exercise": "walking",
   "confidenceScore": null,
+  "steps": 1204,
   "timestamp": "2026-12-11T08:00:02Z",
   "eventId": "esp32-001-2",
   "protocolVersion": "v1"

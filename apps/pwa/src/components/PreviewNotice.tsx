@@ -14,12 +14,12 @@ export function useBrowserOnline() {
   return online;
 }
 
-export function PreviewNotice({ online }: { online: boolean }) {
+export function StatusNotice({ online, error }: { online: boolean; error: string | null }) {
+  if (online && !error) return null;
   return (
-    <aside className="preview-note" aria-label="Preview information">
-      <span className="preview-label">DESIGN PREVIEW</span>
-      <p id="preview-description">Sample data only. No wearable or server is connected. Nothing is recorded or saved.</p>
+    <aside className="preview-note" aria-label="Connection information">
       {!online && <p className="offline-message" role="status">You're offline. This is a cached interface, not live tracking.</p>}
+      {error && <p className="offline-message" role="alert">{error}</p>}
     </aside>
   );
 }

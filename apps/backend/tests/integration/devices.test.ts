@@ -60,14 +60,14 @@ describe('/api/device-status', () => {
 
   it('pending -> synced once the device reports the desired state (ack via telemetry)', async () => {
     await report(1, 'normal', null).expect(201);
-    await setDesired({ deviceId, desiredMode: 'workout', desiredExercise: 'push-up' }).expect(200);
+    await setDesired({ deviceId, desiredMode: 'workout', desiredExercise: 'jumping-jack' }).expect(200);
     realtime.reset();
 
-    await report(2, 'workout', 'push-up').expect(201);
+    await report(2, 'workout', 'jumping-jack').expect(201);
     const res = await request(app).get(`/api/device-status?deviceId=${deviceId}`).expect(200);
     expect(res.body).toMatchObject({
       acknowledgedMode: 'workout',
-      acknowledgedExercise: 'push-up',
+      acknowledgedExercise: 'jumping-jack',
       commandStatus: 'synced',
       command: null,
     });
@@ -76,14 +76,26 @@ describe('/api/device-status', () => {
   });
 
   it('a wrong exercise report does not acknowledge the command', async () => {
-    await setDesired({ deviceId, desiredMode: 'workout', desiredExercise: 'push-up' }).expect(200);
+    await setDesired({ deviceId, desiredMode: 'workout', desiredExercise: 'jumping-jack' }).expect(200);
     await report(1, 'workout', 'squat').expect(201);
     const res = await request(app).get(`/api/device-status?deviceId=${deviceId}`).expect(200);
     expect(res.body.commandStatus).toBe('pending');
   });
 
+  it('an auto-detect workout is acknowledged by any workout-mode report', async () => {
+    await setDesired({ deviceId, desiredMode: 'workout', desiredExercise: 'auto' }).expect(200);
+    await report(1, 'workout', 'walking').expect(201);
+    const res = await request(app).get(`/api/device-status?deviceId=${deviceId}`).expect(200);
+    expect(res.body).toMatchObject({ commandStatus: 'synced', acknowledgedExercise: 'walking' });
+  });
+
+  it('a workout command without an exercise defaults to auto', async () => {
+    const res = await setDesired({ deviceId, desiredMode: 'workout' }).expect(200);
+    expect(res.body.desiredExercise).toBe('auto');
+  });
+
   it('times out after 5 seconds without an acknowledgement', async () => {
-    await setDesired({ deviceId, desiredMode: 'workout', desiredExercise: 'push-up' }).expect(200);
+    await setDesired({ deviceId, desiredMode: 'workout', desiredExercise: 'squat' }).expect(200);
     await DeviceStateModel.updateOne({ deviceId }, { desiredUpdatedAt: new Date(Date.now() - 6000) });
     const res = await request(app).get(`/api/device-status?deviceId=${deviceId}`).expect(200);
     expect(res.body.commandStatus).toBe('timed_out');
@@ -114,7 +126,7 @@ describe('/api/device-status', () => {
 
   it.each([
     [{ deviceId, desiredMode: 'sprint' }],
-    [{ deviceId, desiredMode: 'workout' }],
+    [{ deviceId, desiredMode: 'workout', desiredExercise: 'push-up' }],
     [{ deviceId, desiredMode: 'normal', desiredExercise: 'rest' }],
     [{ desiredMode: 'normal' }],
   ])('400 on invalid payload %j', async (body) => {

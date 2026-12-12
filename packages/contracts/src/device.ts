@@ -1,13 +1,14 @@
 import {
   DEVICE_ID_PATTERN,
-  EXERCISES,
+  WORKOUT_TARGET_EXERCISES,
   MODES,
-  isExercise,
+  isWorkoutTargetExercise,
   isMode,
   isRecord,
   type Exercise,
   type Mode,
   type ValidationResult,
+  type WorkoutTargetExercise,
 } from './telemetry.js';
 
 /** Protocol v1 timing (backend-dev-setup.md section 7). */
@@ -25,14 +26,14 @@ export type CommandStatus = 'synced' | 'pending' | 'timed_out';
 export interface CommandPayload {
   commandId: string;
   targetMode: Mode;
-  targetExercise: Exercise | null;
+  targetExercise: WorkoutTargetExercise | null;
   timestamp: string;
 }
 
 export interface DeviceState {
   deviceId: string;
   desiredMode: Mode;
-  desiredExercise: Exercise | null;
+  desiredExercise: WorkoutTargetExercise | null;
   acknowledgedMode: Mode | null;
   acknowledgedExercise: Exercise | null;
   acknowledgedAt: string | null;
@@ -40,12 +41,19 @@ export interface DeviceState {
   commandStatus: CommandStatus;
   command: CommandPayload | null;
   updatedAt: string | null;
+  /** Live values streamed by the ESP32 (Asia/Jakarta day). */
+  dailySteps: number;
+  /** Estimated daily calories, one-decimal string such as "12.3". */
+  dailyCalories: string;
+  confidenceScore: number | null;
+  squatReps: number;
+  jumpingJackReps: number;
 }
 
 export interface SetDesiredStatePayload {
   deviceId: string;
   desiredMode: Mode;
-  desiredExercise: Exercise | null;
+  desiredExercise: WorkoutTargetExercise | null;
 }
 
 export function validateSetDesiredState(input: unknown): ValidationResult<SetDesiredStatePayload> {
@@ -55,16 +63,17 @@ export function validateSetDesiredState(input: unknown): ValidationResult<SetDes
     errors.push('deviceId must be 1-64 chars of [A-Za-z0-9_.:-]');
   }
   if (!isMode(input.desiredMode)) errors.push(`desiredMode must be one of: ${MODES.join(', ')}`);
-  const exercise = input.desiredExercise === undefined ? null : input.desiredExercise;
-  if (exercise !== null && !isExercise(exercise)) {
-    errors.push(`desiredExercise must be null or one of: ${EXERCISES.join(', ')}`);
-  }
+  const raw = input.desiredExercise === undefined ? null : input.desiredExercise;
+  let exercise: WorkoutTargetExercise | null = null;
   if (isMode(input.desiredMode)) {
-    if (input.desiredMode === 'normal' && exercise !== null) {
-      errors.push('desiredExercise must be null when desiredMode is normal');
-    }
-    if (input.desiredMode === 'workout' && exercise === null) {
-      errors.push('desiredExercise is required when desiredMode is workout');
+    if (input.desiredMode === 'normal') {
+      if (raw !== null) errors.push('desiredExercise must be null when desiredMode is normal');
+    } else if (raw === null) {
+      exercise = 'auto';
+    } else if (isWorkoutTargetExercise(raw)) {
+      exercise = raw;
+    } else {
+      errors.push(`desiredExercise must be one of: ${WORKOUT_TARGET_EXERCISES.join(', ')}`);
     }
   }
   if (errors.length > 0) return { ok: false, errors };
@@ -73,7 +82,7 @@ export function validateSetDesiredState(input: unknown): ValidationResult<SetDes
     value: {
       deviceId: input.deviceId as string,
       desiredMode: input.desiredMode as Mode,
-      desiredExercise: exercise as Exercise | null,
+      desiredExercise: exercise,
     },
   };
 }

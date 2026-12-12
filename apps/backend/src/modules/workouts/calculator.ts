@@ -6,18 +6,26 @@
 export const MET_VALUES: Record<string, number> = {
   rest: 1.0,
   walking: 3.5,
-  'push-up': 3.8,
-  squat: 5.0, // MET added in backend-dev-setup.md section 14 (Part 3)
+  squat: 5.0,
   'jumping-jack': 5.0,
 };
+
+/** Unrounded estimate, so many short telemetry intervals can be summed without rounding drift. */
+export function calculateIntervalCalories(
+  exercise: string,
+  durationMinutes: number,
+  weightKg: number,
+): number {
+  const met = MET_VALUES[exercise] ?? MET_VALUES.rest!;
+  return (met * weightKg * durationMinutes) / 200;
+}
 
 export function calculateCalories(
   exercise: string,
   durationMinutes: number,
   weightKg: number,
 ): number {
-  const met = MET_VALUES[exercise] ?? MET_VALUES.rest!;
-  return Math.round(((met * weightKg * durationMinutes) / 200) * 10) / 10;
+  return Math.round(calculateIntervalCalories(exercise, durationMinutes, weightKg) * 10) / 10;
 }
 
 /** One-decimal string as stored/returned, e.g. "13.3". */
@@ -35,4 +43,9 @@ export function formatDuration(durationMinutes: number): string {
 
 export function minutesBetween(start: Date, end: Date): number {
   return Math.max(0, (end.getTime() - start.getTime()) / 60000);
+}
+
+/** Calendar day (YYYY-MM-DD) in Asia/Jakarta, used for daily totals. */
+export function jakartaDayKey(date: Date): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(date);
 }

@@ -8,15 +8,26 @@ import {
   type Exercise,
   type Mode,
   type SetDesiredStatePayload,
+  type WorkoutTargetExercise,
 } from '@gerak-in/contracts';
 import type { Realtime } from '../../realtime/socket.js';
+import { formatCalories, jakartaDayKey } from '../workouts/calculator.js';
 import { DeviceStateModel } from './model.js';
 import { publishDeviceStateUpdate } from './socket.js';
 
 export interface DeviceReport {
   deviceId: string;
   mode: Mode;
-  exercise: Exercise | null;
+  exercise: Exercise;
+  confidenceScore: number | null;
+  steps: number;
+  squatReps: number;
+  jumpingJackReps: number;
+  /** Calories estimated for the interval this telemetry covers (unrounded). */
+  intervalCalories: number;
+  /** Device occurrence time of the telemetry. */
+  telemetryAt: Date;
+  /** Server receipt time. */
   at: Date;
 }
 
@@ -27,6 +38,8 @@ export interface DevicesService {
   setDesired(payload: SetDesiredStatePayload): Promise<DeviceState>;
   /** Telemetry carries the device's actual mode: that is the acknowledgement. */
   recordReport(report: DeviceReport): Promise<DeviceState>;
+  /** Device time of the previous telemetry, used to size the next calorie interval. */
+  getLastTelemetryAt(deviceId: string): Promise<Date | null>;
 }
 
 interface Deps {
@@ -36,13 +49,20 @@ interface Deps {
 interface DeviceDoc {
   deviceId: string;
   desiredMode: Mode;
-  desiredExercise: Exercise | null;
+  desiredExercise: WorkoutTargetExercise | null;
   desiredRevision: number;
   desiredUpdatedAt: Date;
   acknowledgedMode: Mode | null;
   acknowledgedExercise: Exercise | null;
   acknowledgedAt: Date | null;
   lastSeenAt: Date | null;
+  currentDayKey?: string | null;
+  dailySteps?: number;
+  dailyCalories?: number;
+  lastTelemetryAt?: Date | null;
+  confidenceScore?: number | null;
+  squatReps?: number;
+  jumpingJackReps?: number;
   updatedAt?: Date;
 }
 
@@ -50,7 +70,12 @@ const iso = (d: Date | null | undefined): string | null => (d ? d.toISOString() 
 
 function computeStatus(doc: DeviceDoc, now: number): CommandStatus {
   const modeOk = doc.acknowledgedMode === doc.desiredMode;
-  const exerciseOk = doc.desiredMode === 'normal' || doc.acknowledgedExercise === doc.desiredExercise;
+  // `auto` (TinyML auto-detect) is satisfied by any workout-mode report.
+  const exerciseOk =
+    doc.desiredMode === 'normal' ||
+    doc.desiredExercise === null ||
+    doc.desiredExercise === 'auto' ||
+    doc.acknowledgedExercise === doc.desiredExercise;
   if (modeOk && exerciseOk) return 'synced';
   return now - doc.desiredUpdatedAt.getTime() > COMMAND_ACK_TIMEOUT_MS ? 'timed_out' : 'pending';
 }
@@ -66,6 +91,8 @@ export function toDeviceState(doc: DeviceDoc, now = Date.now()): DeviceState {
           targetExercise: doc.desiredExercise,
           timestamp: doc.desiredUpdatedAt.toISOString(),
         };
+  // Daily totals belong to one Asia/Jakarta day; a stale day reads as zero.
+  const isToday = doc.currentDayKey === jakartaDayKey(new Date(now));
   return {
     deviceId: doc.deviceId,
     desiredMode: doc.desiredMode,
@@ -77,6 +104,11 @@ export function toDeviceState(doc: DeviceDoc, now = Date.now()): DeviceState {
     commandStatus,
     command,
     updatedAt: iso(doc.updatedAt),
+    dailySteps: isToday ? (doc.dailySteps ?? 0) : 0,
+    dailyCalories: formatCalories(isToday ? (doc.dailyCalories ?? 0) : 0),
+    confidenceScore: doc.confidenceScore ?? null,
+    squatReps: doc.squatReps ?? 0,
+    jumpingJackReps: doc.jumpingJackReps ?? 0,
   };
 }
 
@@ -93,6 +125,11 @@ function unknownDevice(deviceId: string): DeviceState {
     commandStatus: 'synced',
     command: null,
     updatedAt: null,
+    dailySteps: 0,
+    dailyCalories: formatCalories(0),
+    confidenceScore: null,
+    squatReps: 0,
+    jumpingJackReps: 0,
   };
 }
 
@@ -140,7 +177,23 @@ export function createDevicesService({ realtime }: Deps): DevicesService {
       return state;
     },
 
-    async recordReport({ deviceId, mode, exercise, at }) {
+    async getLastTelemetryAt(deviceId) {
+      const doc = await DeviceStateModel.findOne({ deviceId })
+        .select('lastTelemetryAt')
+        .lean<{ lastTelemetryAt?: Date | null }>();
+      return doc?.lastTelemetryAt ?? null;
+    },
+
+    async recordReport(report) {
+      const { deviceId, mode, exercise, at } = report;
+      const dayKey = jakartaDayKey(report.telemetryAt);
+      const live = {
+        dailySteps: report.steps,
+        confidenceScore: report.confidenceScore,
+        squatReps: report.squatReps,
+        jumpingJackReps: report.jumpingJackReps,
+        lastTelemetryAt: report.telemetryAt,
+      };
       let existing = await DeviceStateModel.findOne({ deviceId }).lean<DeviceDoc>();
 
       if (!existing) {
@@ -149,12 +202,15 @@ export function createDevicesService({ realtime }: Deps): DevicesService {
           const created = await DeviceStateModel.create({
             deviceId,
             desiredMode: mode,
-            desiredExercise: exercise,
+            desiredExercise: mode === 'workout' ? 'auto' : null,
             desiredUpdatedAt: at,
             acknowledgedMode: mode,
             acknowledgedExercise: exercise,
             acknowledgedAt: at,
             lastSeenAt: at,
+            currentDayKey: dayKey,
+            dailyCalories: report.intervalCalories,
+            ...live,
           });
           const state = toDeviceState(created.toObject() as unknown as DeviceDoc);
           publishDeviceStateUpdate(realtime, state);
@@ -167,24 +223,27 @@ export function createDevicesService({ realtime }: Deps): DevicesService {
 
       const changed =
         existing!.acknowledgedMode !== mode || existing!.acknowledgedExercise !== exercise;
+      const sameDay = existing!.currentDayKey === dayKey;
 
       const updated = await DeviceStateModel.findOneAndUpdate(
         { deviceId },
         {
-          $set: changed
-            ? {
-                lastSeenAt: at,
-                acknowledgedMode: mode,
-                acknowledgedExercise: exercise,
-                acknowledgedAt: at,
-              }
-            : { lastSeenAt: at },
+          $set: {
+            lastSeenAt: at,
+            currentDayKey: dayKey,
+            ...live,
+            ...(sameDay ? {} : { dailyCalories: report.intervalCalories }),
+            ...(changed
+              ? { acknowledgedMode: mode, acknowledgedExercise: exercise, acknowledgedAt: at }
+              : {}),
+          },
+          ...(sameDay ? { $inc: { dailyCalories: report.intervalCalories } } : {}),
         },
         { new: true },
       ).lean<DeviceDoc>();
 
       const state = toDeviceState(updated!);
-      // Only broadcast real transitions, not every heartbeat.
+      // Only broadcast real transitions, not every heartbeat (live values ride on workoutUpdate).
       if (changed) publishDeviceStateUpdate(realtime, state);
       return state;
     },

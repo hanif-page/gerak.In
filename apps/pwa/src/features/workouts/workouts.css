@@ -31,7 +31,6 @@
   gap: 14px;
 }
 
-.workout-exercise-card,
 .workout-auto-card {
   padding: 18px;
   border-radius: 16px;
@@ -40,26 +39,8 @@
   text-decoration: none;
 }
 
-.workout-exercise-card[aria-current='true'],
 .workout-auto-card[aria-current='true'] {
   background: var(--light-orange);
-}
-
-.workout-exercise-card {
-  height: 142px;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 16px;
-  font-weight: 700;
-}
-
-.workout-exercise-icons {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 4px;
 }
 
 .workout-auto-card {
@@ -228,7 +209,7 @@
 
 .workout-stats {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   align-items: center;
   gap: 18px;
   min-height: 124px;
@@ -255,7 +236,7 @@
 
 .workout-stats dd {
   margin: 8px 0 0;
-  font-size: 26px;
+  font-size: 20px;
   font-weight: 700;
   line-height: 1.3;
   font-variant-numeric: tabular-nums;
@@ -263,6 +244,12 @@
 
 .workout-stats dd span {
   font-size: 14px;
+}
+
+.workout-rep-breakdown {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .workout-action.workout-stop {

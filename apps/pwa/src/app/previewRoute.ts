@@ -1,33 +1,26 @@
 import { useSyncExternalStore } from 'react';
 
-export type Exercise = 'push-up' | 'jumping-jack' | 'auto';
-export type PreviewScreen = 'normal' | 'workout' | 'active' | 'summary';
-export type Activity = 'idle' | 'walking';
+export type Screen = 'normal' | 'workout' | 'active' | 'summary';
 
-export interface PreviewRoute {
-  screen: PreviewScreen;
-  exercise: Exercise;
-  activity: Activity;
+export interface Route {
+  screen: Screen;
 }
 
-export function parsePreviewRoute(hash: string): PreviewRoute {
-  const [path, query = ''] = hash.replace(/^#/, '').split('?');
-  const params = new URLSearchParams(query);
-  const candidate = params.get('exercise');
-  const exercise: Exercise = candidate === 'jumping-jack' || candidate === 'auto' ? candidate : 'push-up';
-  const screen: PreviewScreen = path === '/workout' ? 'workout'
+export function parseRoute(hash: string): Route {
+  const [path] = hash.replace(/^#/, '').split('?');
+  const screen: Screen = path === '/workout' ? 'workout'
     : path === '/active' ? 'active'
     : path === '/summary' ? 'summary'
     : 'normal';
-  return {
-    screen,
-    exercise,
-    activity: screen === 'normal' && params.get('activity') === 'walking' ? 'walking' : 'idle',
-  };
+  return { screen };
 }
 
-export function previewHref(screen: PreviewScreen, exercise: Exercise = 'push-up'): string {
-  return screen === 'normal' ? '#/' : `#/${screen}?exercise=${exercise}`;
+export function routeHref(screen: Screen): string {
+  return screen === 'normal' ? '#/' : `#/${screen}`;
+}
+
+export function navigateTo(screen: Screen): void {
+  window.location.hash = routeHref(screen);
 }
 
 const subscribe = (callback: () => void) => {
@@ -37,6 +30,6 @@ const subscribe = (callback: () => void) => {
 const getSnapshot = () => window.location.hash;
 
 // Hash links preserve direct links and browser history without server-side routes.
-export function usePreviewRoute(): PreviewRoute {
-  return parsePreviewRoute(useSyncExternalStore(subscribe, getSnapshot, () => '#/'));
+export function useRoute(): Route {
+  return parseRoute(useSyncExternalStore(subscribe, getSnapshot, () => '#/'));
 }

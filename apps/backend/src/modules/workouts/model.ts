@@ -1,12 +1,17 @@
-import { EXERCISES } from '@gerak-in/contracts';
+import { WORKOUT_TARGET_EXERCISES } from '@gerak-in/contracts';
 import { Schema, model } from 'mongoose';
 
 const workoutSessionSchema = new Schema(
   {
     deviceId: { type: String, required: true },
-    exercise: { type: String, enum: [...EXERCISES], required: true },
+    exercise: { type: String, enum: [...WORKOUT_TARGET_EXERCISES], default: 'auto', required: true },
     status: { type: String, enum: ['active', 'completed'], default: 'active', required: true },
     repetitions: { type: Number, default: 0, min: 0 },
+    squatReps: { type: Number, default: 0, min: 0 },
+    jumpingJackReps: { type: Number, default: 0, min: 0 },
+    /** Calories accumulated from live telemetry intervals while the session is active. */
+    liveCalories: { type: Number, default: 0, min: 0 },
+    telemetryCount: { type: Number, default: 0, min: 0 },
     durationMinutes: { type: Number, default: 0, min: 0 },
     calories: { type: String, default: null }, // stored as string, e.g. "13.3"
     confidenceScore: { type: Number, min: 0, max: 100, default: null },

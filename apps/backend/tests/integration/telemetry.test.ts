@@ -48,7 +48,59 @@ describe('POST /api/telemetry', () => {
     await request(app).post('/api/telemetry').send(fixtures.normal).expect(201);
     const doc = await TelemetryModel.findOne({ eventId: fixtures.normal.eventId }).lean();
     expect(doc?.confidenceScore).toBeNull();
-    expect(doc?.exercise).toBeNull();
+    expect(doc?.exercise).toBe('rest');
+  });
+
+  it('rejects squat / jumping-jack in normal mode (400)', async () => {
+    for (const exercise of ['squat', 'jumping-jack']) {
+      await request(app)
+        .post('/api/telemetry')
+        .send({ ...fixtures.normal, exercise })
+        .expect(400);
+    }
+    expect(await TelemetryModel.countDocuments()).toBe(0);
+  });
+
+  it('normal mode: tracks steps and accumulates MET calories on the device state', async () => {
+    const d = fixtures.normal.deviceId;
+    const post = (n: number, exercise: string, steps: number) =>
+      request(app)
+        .post('/api/telemetry')
+        .send({
+          ...fixtures.normal,
+          exercise,
+          steps,
+          timestamp: new Date(Date.now() - 100_000 + n * 2000).toISOString(),
+          eventId: `${d}-${n}`,
+        })
+        .expect(201);
+    await post(1, 'rest', 10);
+    await post(2, 'walking', 14);
+    await post(3, 'walking', 20);
+
+    const res = await request(app).get(`/api/device-status?deviceId=${d}`).expect(200);
+    expect(res.body).toMatchObject({
+      acknowledgedMode: 'normal',
+      acknowledgedExercise: 'walking',
+      dailySteps: 20,
+    });
+    // rest + walking + walking, 2 s each, 70 kg
+    const expected = ((1 + 3.5 + 3.5) * 70 * (2 / 60)) / 200;
+    expect(res.body.dailyCalories).toBe(expected.toFixed(1));
+
+    const updates = realtime.of('workoutUpdate');
+    expect(updates[2].deviceState).toMatchObject({ dailySteps: 20 });
+    expect(updates[2].activeWorkout).toBeNull();
+  });
+
+  it('duplicate eventId does not add steps or calories twice', async () => {
+    const today = { ...fixtures.normal, timestamp: new Date().toISOString() };
+    await request(app).post('/api/telemetry').send(today).expect(201);
+    await request(app).post('/api/telemetry').send({ ...today, steps: 999 }).expect(200);
+    const res = await request(app)
+      .get(`/api/device-status?deviceId=${fixtures.normal.deviceId}`)
+      .expect(200);
+    expect(res.body.dailySteps).toBe(120);
   });
 
   it('duplicate eventId -> 200 { deduplicated: true }, no second row, no second broadcast', async () => {
@@ -99,6 +151,7 @@ describe('GET /api/telemetry', () => {
   beforeEach(async () => {
     const mk = (n: number, over: object) => ({
       ...fixtures.workout,
+      exercise: 'jumping-jack',
       eventId: `${fixtures.workout.deviceId}-${n}`,
       timestamp: new Date(Date.UTC(2026, 11, 11, 8, 0, n)).toISOString(),
       ...over,
@@ -106,7 +159,7 @@ describe('GET /api/telemetry', () => {
     for (const body of [
       mk(1, {}),
       mk(2, { exercise: 'squat' }),
-      mk(3, { mode: 'normal', exercise: null, confidenceScore: null }),
+      mk(3, { mode: 'normal', exercise: 'walking', confidenceScore: null }),
       mk(4, { deviceId: 'other-device', eventId: 'other-device-4' }),
     ]) {
       await request(app).post('/api/telemetry').send(body).expect(201);
