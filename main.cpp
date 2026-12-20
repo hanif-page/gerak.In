@@ -1,10 +1,9 @@
-// ============== QUICK CONFIG (EDIT THESE) ==============
-#define WIFI_SSID    "SSID"              // Hotspot SSID
-#define WIFI_PASS    "PASS"   // If password has '\', use R"pw(your_pass)pw"
-#define BACKEND_HOST "10.144.139.64"           // Laptop IP on the same network
+// Edit these for your hotspot and laptop IP.
+#define WIFI_SSID "SSID"
+#define WIFI_PASS "PASS" 
+#define BACKEND_HOST "10.178.59.107"
 #define BACKEND_PORT 3000
-#define DEVICE_ID    "esp32-001"
-// =======================================================
+#define DEVICE_ID "esp32-001"
 
 #include <Arduino.h>
 #include <SaveTheEarth-project-1_inferencing.h>
@@ -17,64 +16,59 @@
 #include <math.h>
 #include <string.h>
 
-// ---------------- Network & Offline Timing ----------------
-const uint32_t POLL_INTERVAL_MS      = 2000;   // GET /api/device-status every 2s when server is online
-const uint32_t TELEMETRY_INTERVAL_MS = 2000;   // POST /api/telemetry every 2s when server is online (both states)
-const uint32_t OFFLINE_PROBE_MS      = 15000;  // Slow probe every 15s if server is down
-const uint32_t WIFI_RETRY_MS         = 20000;  // Retry hotspot every 20s when offline
-const uint32_t NVS_SAVE_INTERVAL_MS  = 15000;  // Persist daily steps to flash every 15s if changed
-const uint8_t  OFFLINE_FAIL_THRESH   = 2;      // Enter server-offline backoff after 2 failed calls
-const uint8_t  WIFI_RESET_FAIL_COUNT = 6;      // Gently reset Wi-Fi link after repeated failed probes
+const uint32_t POLL_INTERVAL_MS = 2000;
+const uint32_t TELEMETRY_INTERVAL_MS = 2000;
+const uint32_t OFFLINE_PROBE_MS = 15000;
+const uint32_t WIFI_RETRY_MS = 20000;
+const uint32_t NVS_SAVE_INTERVAL_MS = 15000;
+const uint8_t OFFLINE_FAIL_THRESH = 2;
+const uint8_t WIFI_RESET_FAIL_COUNT = 6;
 
-// ---------------- Hardware Config ----------------
 #define SDA_PIN 3
 #define SCL_PIN 4
 #define IMU_ADDR 0x68
 
-#define REG_PWR_MGMT_1   0x6B
-#define REG_CONFIG       0x1A
-#define REG_GYRO_CONFIG  0x1B
+#define REG_PWR_MGMT_1 0x6B
+#define REG_CONFIG 0x1A
+#define REG_GYRO_CONFIG 0x1B
 #define REG_ACCEL_CONFIG 0x1C
 #define REG_ACCEL_XOUT_H 0x3B
 
-// Scaling: accel +-8 g (4096 LSB/g -> m/s^2), gyro +-500 dps (65.5 LSB/dps -> rad/s)
+// MPU-6050 +-8 g (4096 LSB/g -> m/s^2) and +-500 dps (65.5 LSB/dps -> rad/s)
 const float ACCEL_SCALE = 9.80665f / 4096.0f;
-const float GYRO_SCALE  = 0.0174533f / 65.5f;
+const float GYRO_SCALE = 0.0174533f / 65.5f;
 
-// Timing & sliding window
-const uint32_t SAMPLE_US            = 20000;  // 50 Hz
-const uint16_t AXES_PER_SAMPLE      = 6;      // ax, ay, az, gx, gy, gz
-const uint16_t INFER_STRIDE_SAMPLES = 25;     // Run inference every 500 ms
+const uint32_t SAMPLE_US = 20000; // 50 Hz
+const uint16_t AXES_PER_SAMPLE = 6;
+const uint16_t INFER_STRIDE_SAMPLES = 25; // 500 ms
 
-// Classifier smoothing & anti-flip guards
-const float   CONF_THRESHOLD         = 0.65f;
-const uint8_t CONFIRM_WINDOWS        = 2;
-const float   SWITCH_CONF_THRESHOLD  = 0.85f;
+const float CONF_THRESHOLD = 0.65f;
+const uint8_t CONFIRM_WINDOWS = 2;
+const float SWITCH_CONF_THRESHOLD = 0.85f;
 const uint8_t SWITCH_CONFIRM_WINDOWS = 4;
-const float   SQUAT_CLASS_MAX_GYRO   = 5.5f;  // Classifier guard against high-gyro arm swings
+const float SQUAT_CLASS_MAX_GYRO = 5.5f;
 
-// Rep detector thresholds (relative to calibrated resting gravity `gravEst`, in m/s^2)
-const float    SQUAT_TROUGH_DYN  = -0.65f; // Descent below gravity arms the squat rep
-const float    SQUAT_PEAK_DYN    = 0.85f;  // Ascent peak above gravity counts the squat rep
-const uint32_t SQUAT_COOLDOWN_MS = 1000;   // Prevents bottom-turnaround + stand-up double counting
-const float    SQUAT_REP_MAX_GYRO = 6.5f;  // Allows normal forward arm extension during squats
+// Rep thresholds are relative to the calibrated gravity baseline (gravEst)
+const float SQUAT_TROUGH_DYN = -0.65f;
+const float SQUAT_PEAK_DYN = 0.85f;
+const uint32_t SQUAT_COOLDOWN_MS = 1000;
+const float SQUAT_REP_MAX_GYRO = 6.5f;
 
-const float    JJ_HIGH_DYN       = 2.60f;  // Dynamic peak above gravity for jumping jacks
-const float    JJ_LOW_DYN        = 0.20f;  // Re-arm threshold between fast reps
-const uint32_t JJ_COOLDOWN_MS    = 420;
+const float JJ_HIGH_DYN = 2.60f;
+const float JJ_LOW_DYN = 0.20f;
+const uint32_t JJ_COOLDOWN_MS = 420;
 
-// Step detector thresholds (relative to `gravEst` in m/s^2, tuned to reject single-step double-bounces)
-const float    STEP_HIGH_THRESH    = 1.85f;   // Requires a clear stride peak
-const float    STEP_LOW_THRESH     = -0.30f;  // Requires a true valley below gravity before re-arming
-const uint32_t STEP_COOLDOWN_MS    = 400;     // Max ~2.5 steps/s per arm swing cycle
-const uint32_t STEP_CADENCE_MAX_MS = 1400;    // Max gap between consecutive rhythmic steps
-const uint32_t STEP_JITTER_MAX_MS  = 350;     // Rejects irregular wrist bumps
-const uint8_t  STEP_CONFIRM_COUNT  = 3;       // 3 rhythmic peaks before committing steps
-const uint32_t WALKING_HOLD_MS     = 2500;    // Report "walking" until this long after last confirmed step
+const float STEP_HIGH_THRESH = 1.85f;
+const float STEP_LOW_THRESH = -0.30f; // Must dip below gravity so one step doesn't double-count
+const uint32_t STEP_COOLDOWN_MS = 400;
+const uint32_t STEP_CADENCE_MAX_MS = 1400;
+const uint32_t STEP_JITTER_MAX_MS = 350;
+const uint8_t STEP_CONFIRM_COUNT = 3;
+const uint32_t WALKING_HOLD_MS = 2500;
 
-// Daily steps reset at midnight Asia/Jakarta (UTC+7), matching the backend
-const int32_t  DAY_UTC_OFFSET_S    = 7 * 3600;
-const time_t   MIN_VALID_EPOCH     = 1700000000;
+// Reset daily steps at midnight Asia/Jakarta (UTC+7) to match the backend
+const int32_t DAY_UTC_OFFSET_S = 7 * 3600;
+const time_t MIN_VALID_EPOCH = 1700000000;
 
 enum Exercise : uint8_t {
   EX_IDLE = 0,
@@ -84,79 +78,78 @@ enum Exercise : uint8_t {
 };
 
 Adafruit_SSD1306 oled(128, 64, &Wire, -1);
-Preferences      prefs;
+Preferences prefs;
 
 static float features[EI_CLASSIFIER_DSP_INPUT_FRAME_SIZE];
-static uint16_t samplesCollected  = 0;
+static uint16_t samplesCollected = 0;
 static uint16_t samplesSinceInfer = 0;
-static uint32_t nextSample        = 0;
+static uint32_t nextSample = 0;
 
-static float    smoothScores[EI_CLASSIFIER_LABEL_COUNT] = { 0.0f };
-static Exercise activeEx        = EX_IDLE;
-static Exercise candidateEx     = EX_IDLE;
-static uint8_t  candidateStreak = 0;
-static float    lastConf        = 0.0f;
+static float smoothScores[EI_CLASSIFIER_LABEL_COUNT] = { 0.0f };
+static Exercise activeEx = EX_IDLE;
+static Exercise candidateEx = EX_IDLE;
+static uint8_t candidateStreak = 0;
+static float lastConf = 0.0f;
 
-static float    amagFilt          = 9.81f;
-static float    gmagFilt          = 0.0f;
-static float    dynMin            = 0.0f;
-static float    dynMax            = 0.0f;
-static float    peakGyro          = 0.0f;
-static bool     repArmed          = false;
-static uint32_t lastRepMs         = 0;
+static float amagFilt = 9.81f;
+static float gmagFilt = 0.0f;
+static float dynMin = 0.0f;
+static float dynMax = 0.0f;
+static float peakGyro = 0.0f;
+static bool repArmed = false;
+static uint32_t lastRepMs = 0;
 static uint32_t lastSquatTroughMs = 0;
-static uint32_t squatReps         = 0;
-static uint32_t jjReps            = 0;
-static bool     oledDirty         = true;
+static uint32_t squatReps = 0;
+static uint32_t jjReps = 0;
+static bool oledDirty = true;
 
-// Step counter state (runs in Normal mode, and in Workout mode while idle/walking)
-static float    gravEst             = 9.81f;
-static float    stepDynFilt         = 0.0f;
-static float    stepCyclePeak       = 0.0f;
-static bool     stepArmed           = true;
-static uint32_t lastStepMs          = 0;
-static uint32_t prevStepDt          = 0;
-static uint8_t  stepCandidateStreak = 0;
-static bool     wasWalking          = false;
+static float gravEst = 9.81f;
+static float stepDynFilt = 0.0f;
+static float stepCyclePeak = 0.0f;
+static bool stepArmed = true;
+static uint32_t lastStepMs = 0;
+static uint32_t prevStepDt = 0;
+static uint8_t stepCandidateStreak = 0;
+static bool wasWalking = false;
 
-// Persistent daily steps (saved in NVS flash)
-static uint32_t dailySteps     = 0;
-static uint32_t dayIndex       = 0;   // Asia/Jakarta day index (0 = unknown)
-static bool     nvsDirty       = false;
-static uint32_t lastNvsSaveMs  = 0;
+static uint32_t dailySteps = 0;
+static uint32_t dayIndex = 0;
+static bool nvsDirty = false;
+static uint32_t lastNvsSaveMs = 0;
 static uint32_t lastDayCheckMs = 0;
 
-// Local IMU / workout state (owned by loop())
-static bool     workoutMode          = false;   // false = State 1 (Normal), true = State 2 (Workout)
+static bool workoutMode = false;
 
-// Shared state between 50 Hz loop() and background networkTask()
 static portMUX_TYPE stateMux = portMUX_INITIALIZER_UNLOCKED;
 struct NetSnapshot {
-  bool     workoutMode;
+  bool workoutMode;
   Exercise activeEx;
-  bool     walkingNow;
-  float    lastConf;
+  bool walkingNow;
+  float lastConf;
   uint32_t dailySteps;
   uint32_t squatReps;
   uint32_t jjReps;
-  bool     ackPending;
-  bool     cmdPending;
-  bool     cmdWantWorkout;
+  bool ackPending;
+  bool cmdPending;
+  bool cmdWantWorkout;
 };
 static NetSnapshot netSnap = { false, EX_IDLE, false, 0.0f, 0, 0, 0, false, false, false };
 
-// Network state (owned by networkTask() after setup())
-static uint64_t eventCounter         = 0;
-static bool     ntpConfigured        = false;
-static bool     wasWifiConnected     = false;
-static volatile bool backendOnline   = false;
-static volatile bool wifiOnlineFlag  = false;
-static uint32_t lastPollMs           = 0;
-static uint32_t lastTelemetryMs      = 0;
-static uint32_t lastWifiRetryMs      = 0;
-static uint8_t  consecutiveHttpFails = 0;
+static uint64_t eventCounter = 0;
+static bool ntpConfigured = false;
+static bool wasWifiConnected = false;
+static volatile bool backendOnline = false;
+static volatile bool wifiOnlineFlag = false;
+static uint32_t lastPollMs = 0;
+static uint32_t lastTelemetryMs = 0;
+static uint32_t lastWifiRetryMs = 0;
+static uint8_t consecutiveHttpFails = 0;
 
 static void startWifiConnect(bool blockingReset);
+
+static int16_t readBe16(const uint8_t* p) {
+  return (int16_t)((p[0] << 8) | p[1]);
+}
 
 static bool writeReg(uint8_t reg, uint8_t val) {
   Wire.beginTransmission(IMU_ADDR);
@@ -177,29 +170,28 @@ static bool readRegs(uint8_t reg, uint8_t* buf, uint8_t len) {
 static bool initImu() {
   if (!writeReg(REG_PWR_MGMT_1, 0x00)) return false;
   delay(100);
-  writeReg(REG_CONFIG, 0x04);        // ~21 Hz LPF
-  writeReg(REG_GYRO_CONFIG, 0x08);   // +-500 dps
-  writeReg(REG_ACCEL_CONFIG, 0x10);  // +-8 g
+  writeReg(REG_CONFIG, 0x04);       // ~21 Hz LPF
+  writeReg(REG_GYRO_CONFIG, 0x08);  // +-500 dps
+  writeReg(REG_ACCEL_CONFIG, 0x10); // +-8 g
   return true;
 }
 
-// Measures the chip's resting accel magnitude baseline so per-chip offset bias doesn't skew rep detection
 static void calibrateGravity() {
   float sum = 0.0f;
   int count = 0;
   for (int i = 0; i < 25; i++) {
     uint8_t b[6];
     if (readRegs(REG_ACCEL_XOUT_H, b, 6)) {
-      float ax = (int16_t)((b[0] << 8) | b[1]) * ACCEL_SCALE;
-      float ay = (int16_t)((b[2] << 8) | b[3]) * ACCEL_SCALE;
-      float az = (int16_t)((b[4] << 8) | b[5]) * ACCEL_SCALE;
+      float ax = readBe16(b) * ACCEL_SCALE;
+      float ay = readBe16(b + 2) * ACCEL_SCALE;
+      float az = readBe16(b + 4) * ACCEL_SCALE;
       sum += sqrtf(ax * ax + ay * ay + az * az);
       count++;
     }
     delay(5);
   }
   if (count > 0) {
-    gravEst  = constrain(sum / (float)count, 9.0f, 10.6f);
+    gravEst = constrain(sum / (float)count, 9.0f, 10.6f);
     amagFilt = gravEst;
   }
   Serial.printf("Calibrated gravity baseline: %.3f m/s^2 (%d samples)\n", gravEst, count);
@@ -207,7 +199,7 @@ static void calibrateGravity() {
 
 static Exercise labelToExercise(const char* label) {
   if (strcmp(label, "jumping_jack") == 0) return EX_JUMPING_JACK;
-  if (strcmp(label, "squat") == 0)        return EX_SQUAT;
+  if (strcmp(label, "squat") == 0) return EX_SQUAT;
   if (strcmp(label, "walking") == 0 || strcmp(label, "walk") == 0) return EX_WALKING;
   return EX_IDLE;
 }
@@ -218,26 +210,26 @@ static bool isWalkingNow() {
          (millis() - lastStepMs) <= WALKING_HOLD_MS;
 }
 
-// Wire names required by packages/contracts/src/telemetry.ts
 static const char* exerciseWireName(bool inWorkout, Exercise ex, bool walkingNow) {
   if (inWorkout) {
-    if (ex == EX_SQUAT)        return "squat";
+    if (ex == EX_SQUAT) return "squat";
     if (ex == EX_JUMPING_JACK) return "jumping-jack";
-    if (ex == EX_WALKING)      return "walking";
+    if (ex == EX_WALKING) return "walking";
   }
   return walkingNow ? "walking" : "rest";
 }
 
 static const char* currentExerciseTitle() {
   if (workoutMode) {
-    if (activeEx == EX_SQUAT)        return "SQUAT";
+    if (activeEx == EX_SQUAT) return "SQUAT";
     if (activeEx == EX_JUMPING_JACK) return "JUMP JACK";
-    if (activeEx == EX_WALKING)      return "WALKING";
+    if (activeEx == EX_WALKING) return "WALKING";
   }
   return isWalkingNow() ? "WALKING" : "REST";
 }
 
-static void formatIsoUtcFromEpoch(time_t epoch, char* buf, size_t len) {
+static void formatIsoUtc(char* buf, size_t len) {
+  time_t epoch = time(nullptr);
   struct tm utc;
   gmtime_r(&epoch, &utc);
   snprintf(buf, len, "%04d-%02d-%02dT%02d:%02d:%02dZ",
@@ -245,15 +237,23 @@ static void formatIsoUtcFromEpoch(time_t epoch, char* buf, size_t len) {
            utc.tm_hour, utc.tm_min, utc.tm_sec);
 }
 
-static void formatIsoUtc(char* buf, size_t len) {
-  formatIsoUtcFromEpoch(time(nullptr), buf, len);
+static void syncNetSnapshot(bool walkingNow, bool setAck = false) {
+  portENTER_CRITICAL(&stateMux);
+  netSnap.workoutMode = workoutMode;
+  netSnap.activeEx = activeEx;
+  netSnap.walkingNow = walkingNow;
+  netSnap.lastConf = lastConf;
+  netSnap.dailySteps = dailySteps;
+  netSnap.squatReps = squatReps;
+  netSnap.jjReps = jjReps;
+  if (setAck) netSnap.ackPending = true;
+  portEXIT_CRITICAL(&stateMux);
 }
 
-// ---------------- NVS Persistent Daily Steps ----------------
 static void loadStepsFromNvs() {
   prefs.begin("gerakin", true);
   dailySteps = prefs.getUInt("steps", 0);
-  dayIndex   = prefs.getUInt("dayIdx", 0);
+  dayIndex = prefs.getUInt("dayIdx", 0);
   prefs.end();
   Serial.printf("NVS loaded: steps=%lu, dayIdx=%lu\n", (unsigned long)dailySteps, (unsigned long)dayIndex);
 }
@@ -263,16 +263,20 @@ static void saveStepsToNvs() {
   prefs.putUInt("steps", dailySteps);
   prefs.putUInt("dayIdx", dayIndex);
   prefs.end();
-  nvsDirty      = false;
+  nvsDirty = false;
   lastNvsSaveMs = millis();
 }
 
-static void clearSteps() {
-  dailySteps          = 0;
+static void resetStepTracking() {
+  dailySteps = 0;
   stepCandidateStreak = 0;
-  prevStepDt          = 0;
-  lastStepMs          = 0;
-  wasWalking          = false;
+  prevStepDt = 0;
+  lastStepMs = 0;
+  wasWalking = false;
+}
+
+static void clearSteps() {
+  resetStepTracking();
   saveStepsToNvs();
   oledDirty = true;
 }
@@ -280,17 +284,14 @@ static void clearSteps() {
 static void checkDayRollover() {
   time_t now = time(nullptr);
   if (now < MIN_VALID_EPOCH) return;
+
   uint32_t today = (uint32_t)((now + DAY_UTC_OFFSET_S) / 86400);
   if (dayIndex == today) return;
 
   if (dayIndex != 0) {
     Serial.printf("[DAY] Midnight Asia/Jakarta (%lu -> %lu): resetting steps\n",
                   (unsigned long)dayIndex, (unsigned long)today);
-    dailySteps          = 0;
-    stepCandidateStreak = 0;
-    prevStepDt          = 0;
-    lastStepMs          = 0;
-    wasWalking          = false;
+    resetStepTracking();
   }
   dayIndex = today;
   saveStepsToNvs();
@@ -307,7 +308,7 @@ static void showStatus(const char* l1, const char* l2 = "") {
 }
 
 static void renderOled() {
-  bool wifiOk   = wifiOnlineFlag;
+  bool wifiOk = wifiOnlineFlag;
   bool serverOk = backendOnline;
 
   oled.clearDisplay();
@@ -327,7 +328,6 @@ static void renderOled() {
     oled.setCursor(0, 50);
     oled.printf("Steps: %lu", (unsigned long)dailySteps);
   } else {
-    // State 1: Default NORMAL mode (rest / walking)
     oled.setTextSize(1);
     oled.setCursor(0, 0);
     oled.printf("%-7s %s", isWalkingNow() ? "WALKING" : "REST", wifiOk ? "WiFi OK" : "Offline");
@@ -355,7 +355,6 @@ static void renderOled() {
   oledDirty = false;
 }
 
-// Lightweight JSON extractor (avoids external JSON dependency)
 static bool extractJsonString(const String& json, const char* key, char* out, size_t outSize) {
   String pattern = String("\"") + key + "\"";
   int idx = json.indexOf(pattern);
@@ -376,29 +375,39 @@ static bool extractJsonString(const String& json, const char* key, char* out, si
   return true;
 }
 
+static bool openHttp(WiFiClient& client, HTTPClient& http, const char* url, uint16_t timeoutMs) {
+  http.setReuse(false);
+  http.setConnectTimeout(timeoutMs);
+  http.setTimeout(timeoutMs);
+  if (!http.begin(client, url)) return false;
+  http.addHeader("Connection", "close");
+  return true;
+}
+
 static void noteHttpResult(bool ok) {
   if (ok) {
     if (!backendOnline) {
       backendOnline = true;
-      oledDirty     = true;
+      oledDirty = true;
       Serial.println("[NET] Backend online, resuming 2s sync.");
     }
     consecutiveHttpFails = 0;
-  } else {
-    if (consecutiveHttpFails < 255) consecutiveHttpFails++;
+    return;
+  }
 
-    if (backendOnline && consecutiveHttpFails >= OFFLINE_FAIL_THRESH) {
-      backendOnline = false;
-      oledDirty     = true;
-      Serial.println("[NET] Backend unreachable -> offline backoff (15s probe); steps keep counting.");
-    }
+  if (consecutiveHttpFails < 255) consecutiveHttpFails++;
 
-    if (consecutiveHttpFails >= WIFI_RESET_FAIL_COUNT) {
-      consecutiveHttpFails = 0;
-      Serial.println("[WiFi] Resetting Wi-Fi link after repeated probe failures...");
-      startWifiConnect(false);
-      lastWifiRetryMs = millis();
-    }
+  if (backendOnline && consecutiveHttpFails >= OFFLINE_FAIL_THRESH) {
+    backendOnline = false;
+    oledDirty = true;
+    Serial.println("[NET] Backend unreachable -> offline backoff (15s probe); steps keep counting.");
+  }
+
+  if (consecutiveHttpFails >= WIFI_RESET_FAIL_COUNT) {
+    consecutiveHttpFails = 0;
+    Serial.println("[WiFi] Resetting Wi-Fi link after repeated probe failures...");
+    startWifiConnect(false);
+    lastWifiRetryMs = millis();
   }
 }
 
@@ -410,13 +419,8 @@ static void checkBackendHealth() {
 
   WiFiClient client;
   HTTPClient http;
-  http.setReuse(false);
-  http.setConnectTimeout(1000);
-  http.setTimeout(1000);
-
   uint32_t t0 = millis();
-  if (!http.begin(client, url)) return;
-  http.addHeader("Connection", "close");
+  if (!openHttp(client, http, url, 1000)) return;
 
   int code = http.GET();
   uint32_t dt = millis() - t0;
@@ -426,15 +430,11 @@ static void checkBackendHealth() {
   } else {
     Serial.printf("WARN: Backend /health failed (%d, %lums) -> running offline\n", code, (unsigned long)dt);
     backendOnline = false;
-    oledDirty     = true;
+    oledDirty = true;
   }
   http.end();
 }
 
-// Continuous telemetry for both states (runs inside networkTask):
-// - State 1 (Normal):  mode="normal", exercise="rest"|"walking", confidenceScore=null, steps
-// - State 2 (Workout): mode="workout", exercise="rest"|"walking"|"jumping-jack"|"squat",
-//                      confidenceScore=0..100 (or null on ACK), steps + live reps
 static bool postTelemetry(bool isAck) {
   if (WiFi.status() != WL_CONNECTED) return false;
 
@@ -481,14 +481,9 @@ static bool postTelemetry(bool isAck) {
 
   WiFiClient client;
   HTTPClient http;
-  http.setReuse(false);
-  http.setConnectTimeout(backendOnline ? 1500 : 500);
-  http.setTimeout(backendOnline ? 1500 : 500);
-
   uint32_t t0 = millis();
-  if (!http.begin(client, url)) return false;
+  if (!openHttp(client, http, url, backendOnline ? 1500 : 500)) return false;
   http.addHeader("Content-Type", "application/json");
-  http.addHeader("Connection", "close");
 
   int code = http.POST(payload);
   uint32_t dt = millis() - t0;
@@ -515,13 +510,8 @@ static void pollDeviceStatus() {
 
   WiFiClient client;
   HTTPClient http;
-  http.setReuse(false);
-  http.setConnectTimeout(backendOnline ? 1500 : 500);
-  http.setTimeout(backendOnline ? 1500 : 500);
-
   uint32_t t0 = millis();
-  if (!http.begin(client, url)) return;
-  http.addHeader("Connection", "close");
+  if (!openHttp(client, http, url, backendOnline ? 1500 : 500)) return;
 
   int code = http.GET();
   uint32_t dt = millis() - t0;
@@ -537,7 +527,7 @@ static void pollDeviceStatus() {
 
     portENTER_CRITICAL(&stateMux);
     if (wantWorkout != netSnap.workoutMode) {
-      netSnap.cmdPending     = true;
+      netSnap.cmdPending = true;
       netSnap.cmdWantWorkout = wantWorkout;
     }
     portEXIT_CRITICAL(&stateMux);
@@ -548,8 +538,8 @@ static void pollDeviceStatus() {
   }
 }
 
-// Background task for Wi-Fi / HTTP so network latency never blocks the 50 Hz IMU loop
-static void networkTask(void* /*arg*/) {
+// Keep Wi-Fi and HTTP off loop() so hotspot stalls don't disturb 50 Hz IMU sampling.
+static void networkTask(void*) {
   for (;;) {
     uint32_t nowMs = millis();
     bool wifiUp = (WiFi.status() == WL_CONNECTED);
@@ -607,13 +597,12 @@ static void networkTask(void* /*arg*/) {
   }
 }
 
-// ---------------- Pedometer (Walking & Running) ----------------
 static void updateStepCounter(float amag) {
-  // Update slow gravity estimate only when near rest so vigorous motion cannot inflate the baseline
+  // Only drift the gravity baseline near rest so motion doesn't skew it.
   if (fabsf(amag - gravEst) < 1.5f) {
     gravEst = constrain(0.005f * amag + 0.995f * gravEst, 9.0f, 10.6f);
   }
-  float dyn   = amag - gravEst;
+  float dyn = amag - gravEst;
   stepDynFilt = 0.25f * dyn + 0.75f * stepDynFilt;
 
   if (stepDynFilt > stepCyclePeak) {
@@ -624,13 +613,12 @@ static void updateStepCounter(float amag) {
 
   if (stepArmed && stepDynFilt >= STEP_HIGH_THRESH && (nowMs - lastStepMs) >= STEP_COOLDOWN_MS) {
     uint32_t dt = (lastStepMs == 0) ? 0 : (nowMs - lastStepMs);
-    stepArmed   = false;
-    lastStepMs  = nowMs;
+    stepArmed = false;
+    lastStepMs = nowMs;
 
     if (dt == 0 || dt > STEP_CADENCE_MAX_MS) {
-      // First movement or gap too long: start a fresh candidate sequence
       stepCandidateStreak = 1;
-      prevStepDt          = 0;
+      prevStepDt = 0;
       Serial.printf("[STEP] cand 1/%u | peak:%.2f (gap:%lums)\n",
                     STEP_CONFIRM_COUNT, stepCyclePeak, (unsigned long)dt);
       stepCyclePeak = 0.0f;
@@ -640,9 +628,8 @@ static void updateStepCounter(float amag) {
     if (prevStepDt > 0) {
       uint32_t jitter = (dt > prevStepDt) ? (dt - prevStepDt) : (prevStepDt - dt);
       if (jitter > STEP_JITTER_MAX_MS) {
-        // Irregular timing (random wrist motion): start fresh from this beat
         stepCandidateStreak = 1;
-        prevStepDt          = 0;
+        prevStepDt = 0;
         Serial.printf("[STEP] reset (jitter:%lums) | peak:%.2f\n",
                       (unsigned long)jitter, stepCyclePeak);
         stepCyclePeak = 0.0f;
@@ -657,14 +644,14 @@ static void updateStepCounter(float amag) {
       Serial.printf("[STEP] cand %u/%u | peak:%.2f dt:%lums\n",
                     stepCandidateStreak, STEP_CONFIRM_COUNT, stepCyclePeak, (unsigned long)dt);
     } else if (stepCandidateStreak == STEP_CONFIRM_COUNT) {
-      dailySteps += STEP_CONFIRM_COUNT;  // Backfill the confirmed walking/running steps
-      nvsDirty    = true;
-      oledDirty   = true;
+      dailySteps += STEP_CONFIRM_COUNT;
+      nvsDirty = true;
+      oledDirty = true;
       Serial.printf("[STEP] CONFIRMED! Total steps: %lu | peak:%.2f dt:%lums\n",
                     (unsigned long)dailySteps, stepCyclePeak, (unsigned long)dt);
     } else {
       dailySteps++;
-      nvsDirty  = true;
+      nvsDirty = true;
       oledDirty = true;
       Serial.printf("[STEP] +1 -> %lu | peak:%.2f dt:%lums\n",
                     (unsigned long)dailySteps, stepCyclePeak, (unsigned long)dt);
@@ -685,15 +672,14 @@ static void updateRepCounter(float ax, float ay, float az, float gx, float gy, f
   float dynFilt = amagFilt - gravEst;
   if (dynFilt < dynMin) dynMin = dynFilt;
   if (dynFilt > dynMax) dynMax = dynFilt;
-  if (gmag    > peakGyro) peakGyro = gmag;
+  if (gmag > peakGyro) peakGyro = gmag;
 
-  // Keep tracking steps in both states; pause only while squatting or jumping
   if (!workoutMode || activeEx == EX_IDLE || activeEx == EX_WALKING) {
     updateStepCounter(amag);
   }
   if (!workoutMode) return;
 
-  // Record descent trough even before TinyML finishes confirming so Squat #1 isn't missed
+  // Track descent before TinyML confirms so the first squat isn't dropped.
   uint32_t nowMs = millis();
   if (dynFilt <= SQUAT_TROUGH_DYN) {
     lastSquatTroughMs = nowMs;
@@ -702,13 +688,12 @@ static void updateRepCounter(float ax, float ay, float az, float gx, float gy, f
   if (activeEx == EX_IDLE || activeEx == EX_WALKING) return;
 
   if (activeEx == EX_SQUAT) {
-    // 2-phase squat: descent trough (< -0.65) arms, stand-up peak (> +0.85) counts
     if (!repArmed && dynFilt <= SQUAT_TROUGH_DYN) {
       repArmed = true;
     } else if (repArmed && dynFilt >= SQUAT_PEAK_DYN && (nowMs - lastRepMs) >= SQUAT_COOLDOWN_MS) {
       if (gmagFilt > SQUAT_REP_MAX_GYRO) return;
       squatReps++;
-      repArmed  = false;
+      repArmed = false;
       lastRepMs = nowMs;
       oledDirty = true;
       Serial.printf("[REP] Squat #%lu (dyn:%.2f gyro:%.2f)\n", (unsigned long)squatReps, dynFilt, gmagFilt);
@@ -716,7 +701,7 @@ static void updateRepCounter(float ax, float ay, float az, float gx, float gy, f
   } else if (activeEx == EX_JUMPING_JACK) {
     if (repArmed && dynFilt >= JJ_HIGH_DYN && (nowMs - lastRepMs) >= JJ_COOLDOWN_MS) {
       jjReps++;
-      repArmed  = false;
+      repArmed = false;
       lastRepMs = nowMs;
       oledDirty = true;
       Serial.printf("[REP] JJack #%lu (dyn:%.2f)\n", (unsigned long)jjReps, dynFilt);
@@ -744,20 +729,19 @@ static void runInference() {
   }
 
   Exercise predicted = labelToExercise(bestLabel);
-
   if (predicted == EX_SQUAT && peakGyro > SQUAT_CLASS_MAX_GYRO) {
     predicted = (activeEx == EX_JUMPING_JACK) ? EX_JUMPING_JACK : EX_IDLE;
   }
 
-  bool    directSwitch = (activeEx != EX_IDLE && predicted != EX_IDLE && predicted != activeEx);
-  float   reqConf      = directSwitch ? SWITCH_CONF_THRESHOLD  : CONF_THRESHOLD;
-  uint8_t reqStreak    = directSwitch ? SWITCH_CONFIRM_WINDOWS : CONFIRM_WINDOWS;
+  bool directSwitch = (activeEx != EX_IDLE && predicted != EX_IDLE && predicted != activeEx);
+  float reqConf = directSwitch ? SWITCH_CONF_THRESHOLD : CONF_THRESHOLD;
+  uint8_t reqStreak = directSwitch ? SWITCH_CONFIRM_WINDOWS : CONFIRM_WINDOWS;
 
   if (bestScore >= reqConf) {
     if (predicted == candidateEx) {
       if (candidateStreak < 255) candidateStreak++;
     } else {
-      candidateEx     = predicted;
+      candidateEx = predicted;
       candidateStreak = 1;
     }
 
@@ -783,8 +767,8 @@ static void runInference() {
                 currentExerciseTitle(), bestLabel, bestScore,
                 (unsigned long)squatReps, (unsigned long)jjReps, (unsigned long)dailySteps,
                 dynMin, dynMax, peakGyro);
-  dynMin   = 0.0f;
-  dynMax   = 0.0f;
+  dynMin = 0.0f;
+  dynMax = 0.0f;
   peakGyro = 0.0f;
 }
 
@@ -815,22 +799,18 @@ static void handleSerialDebugCommands() {
 }
 
 static void startWifiConnect(bool blockingReset) {
-  if (blockingReset) {
-    WiFi.disconnect(true);
-    delay(100);
-  } else {
-    WiFi.disconnect(false);
-  }
+  WiFi.disconnect(blockingReset);
+  if (blockingReset) delay(100);
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(false);
   WiFi.begin(WIFI_SSID, WIFI_PASS);
-  // Critical for AirM2M ESP32-C3 stability on hotspots (must come after WiFi.begin)
+  // AirM2M ESP32-C3 drops hotspot links unless TX power and sleep are set after begin().
   WiFi.setTxPower(WIFI_POWER_8_5dBm);
   WiFi.setSleep(false);
 }
 
 static void initWifiAndNtp() {
-  WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) {
+  WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t info) {
     Serial.printf("\n[WiFi] Disconnected, reason=%d\n", info.wifi_sta_disconnected.reason);
   }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
 
@@ -847,7 +827,7 @@ static void initWifiAndNtp() {
 
   if (WiFi.status() == WL_CONNECTED) {
     wasWifiConnected = true;
-    wifiOnlineFlag   = true;
+    wifiOnlineFlag = true;
     WiFi.setTxPower(WIFI_POWER_8_5dBm);
     WiFi.setSleep(false);
     Serial.printf("WiFi connected! IP: %s | GW: %s | RSSI: %ddBm\n",
@@ -873,13 +853,13 @@ static void initWifiAndNtp() {
 }
 
 static void applyPendingCommand() {
-  bool pending     = false;
+  bool pending = false;
   bool wantWorkout = false;
 
   portENTER_CRITICAL(&stateMux);
   if (netSnap.cmdPending) {
-    pending            = true;
-    wantWorkout        = netSnap.cmdWantWorkout;
+    pending = true;
+    wantWorkout = netSnap.cmdWantWorkout;
     netSnap.cmdPending = false;
   }
   portEXIT_CRITICAL(&stateMux);
@@ -887,43 +867,34 @@ static void applyPendingCommand() {
   if (!pending) return;
 
   if (wantWorkout && !workoutMode) {
-    workoutMode         = true;
-    squatReps           = 0;
-    jjReps              = 0;
-    activeEx            = EX_IDLE;
-    candidateEx         = EX_IDLE;
-    candidateStreak     = 0;
+    workoutMode = true;
+    squatReps = 0;
+    jjReps = 0;
+    activeEx = EX_IDLE;
+    candidateEx = EX_IDLE;
+    candidateStreak = 0;
     memset(smoothScores, 0, sizeof(smoothScores));
-    lastConf            = 0.0f;
-    repArmed            = false;
-    lastSquatTroughMs   = 0;
+    lastConf = 0.0f;
+    repArmed = false;
+    lastSquatTroughMs = 0;
     stepCandidateStreak = 0;
-    prevStepDt          = 0;
-    wasWalking          = false;
-    oledDirty           = true;
+    prevStepDt = 0;
+    wasWalking = false;
+    oledDirty = true;
     Serial.println("CMD: Entering WORKOUT (TinyML auto-detect)");
   } else if (!wantWorkout && workoutMode) {
-    workoutMode         = false;
-    activeEx            = EX_IDLE;
-    repArmed            = false;
-    stepArmed           = true;
+    workoutMode = false;
+    activeEx = EX_IDLE;
+    repArmed = false;
+    stepArmed = true;
     stepCandidateStreak = 0;
-    prevStepDt          = 0;
-    wasWalking          = false;
-    oledDirty           = true;
+    prevStepDt = 0;
+    wasWalking = false;
+    oledDirty = true;
     Serial.printf("CMD: Returning to NORMAL (steps=%lu)\n", (unsigned long)dailySteps);
   }
 
-  portENTER_CRITICAL(&stateMux);
-  netSnap.workoutMode = workoutMode;
-  netSnap.activeEx    = activeEx;
-  netSnap.walkingNow  = isWalkingNow();
-  netSnap.lastConf    = lastConf;
-  netSnap.dailySteps  = dailySteps;
-  netSnap.squatReps   = squatReps;
-  netSnap.jjReps      = jjReps;
-  netSnap.ackPending  = true;
-  portEXIT_CRITICAL(&stateMux);
+  syncNetSnapshot(isWalkingNow(), true);
 }
 
 void setup() {
@@ -975,15 +946,14 @@ void setup() {
   }
 
   uint32_t now = millis();
-  lastPollMs      = now;
+  lastPollMs = now;
   lastTelemetryMs = (now >= 1000) ? (now - 1000) : 0;
-  lastNvsSaveMs   = now;
-  lastDayCheckMs  = now;
+  lastNvsSaveMs = now;
+  lastDayCheckMs = now;
 
-  // Run Wi-Fi & HTTP on a background task so network stalls never disturb 50 Hz IMU sampling
   xTaskCreate(networkTask, "netTask", 8192, nullptr, 1, nullptr);
 
-  oledDirty  = true;
+  oledDirty = true;
   nextSample = micros();
 }
 
@@ -998,78 +968,60 @@ void loop() {
     checkDayRollover();
   }
 
-  // Periodic NVS flash flush for daily steps (works fully offline)
   if (nvsDirty && (nowMs - lastNvsSaveMs) >= NVS_SAVE_INTERVAL_MS) {
     saveStepsToNvs();
   }
 
-  // 1. Strict 50 Hz IMU sampling (never blocked by HTTP/Wi-Fi)
-  if ((int32_t)(micros() - nextSample) >= 0) {
-    nextSample += SAMPLE_US;
+  if ((int32_t)(micros() - nextSample) < 0) return;
+  nextSample += SAMPLE_US;
 
-    uint8_t b[14];
-    if (!readRegs(REG_ACCEL_XOUT_H, b, 14)) return;
+  uint8_t b[14];
+  if (!readRegs(REG_ACCEL_XOUT_H, b, 14)) return;
 
-    int16_t rawAx = (int16_t)((b[0] << 8) | b[1]);
-    int16_t rawAy = (int16_t)((b[2] << 8) | b[3]);
-    int16_t rawAz = (int16_t)((b[4] << 8) | b[5]);
-    int16_t rawGx = (int16_t)((b[8] << 8) | b[9]);
-    int16_t rawGy = (int16_t)((b[10] << 8) | b[11]);
-    int16_t rawGz = (int16_t)((b[12] << 8) | b[13]);
+  float ax = readBe16(b) * ACCEL_SCALE;
+  float ay = readBe16(b + 2) * ACCEL_SCALE;
+  float az = readBe16(b + 4) * ACCEL_SCALE;
+  float gx = readBe16(b + 8) * GYRO_SCALE;
+  float gy = readBe16(b + 10) * GYRO_SCALE;
+  float gz = readBe16(b + 12) * GYRO_SCALE;
 
-    float ax = rawAx * ACCEL_SCALE;
-    float ay = rawAy * ACCEL_SCALE;
-    float az = rawAz * ACCEL_SCALE;
-    float gx = rawGx * GYRO_SCALE;
-    float gy = rawGy * GYRO_SCALE;
-    float gz = rawGz * GYRO_SCALE;
+  memmove(features,
+          features + AXES_PER_SAMPLE,
+          (EI_CLASSIFIER_DSP_INPUT_FRAME_SIZE - AXES_PER_SAMPLE) * sizeof(float));
 
-    memmove(features,
-            features + AXES_PER_SAMPLE,
-            (EI_CLASSIFIER_DSP_INPUT_FRAME_SIZE - AXES_PER_SAMPLE) * sizeof(float));
+  size_t base = EI_CLASSIFIER_DSP_INPUT_FRAME_SIZE - AXES_PER_SAMPLE;
+  features[base + 0] = ax;
+  features[base + 1] = ay;
+  features[base + 2] = az;
+  features[base + 3] = gx;
+  features[base + 4] = gy;
+  features[base + 5] = gz;
 
-    size_t base = EI_CLASSIFIER_DSP_INPUT_FRAME_SIZE - AXES_PER_SAMPLE;
-    features[base + 0] = ax;
-    features[base + 1] = ay;
-    features[base + 2] = az;
-    features[base + 3] = gx;
-    features[base + 4] = gy;
-    features[base + 5] = gz;
+  updateRepCounter(ax, ay, az, gx, gy, gz);
 
-    updateRepCounter(ax, ay, az, gx, gy, gz);
-
-    if (samplesCollected < EI_CLASSIFIER_RAW_SAMPLE_COUNT) {
-      samplesCollected++;
-    } else if (workoutMode) {
-      samplesSinceInfer++;
-      if (samplesSinceInfer >= INFER_STRIDE_SAMPLES) {
-        samplesSinceInfer = 0;
-        runInference();
-      }
+  if (samplesCollected < EI_CLASSIFIER_RAW_SAMPLE_COUNT) {
+    samplesCollected++;
+  } else if (workoutMode) {
+    samplesSinceInfer++;
+    if (samplesSinceInfer >= INFER_STRIDE_SAMPLES) {
+      samplesSinceInfer = 0;
+      runInference();
     }
+  }
 
-    bool walkingNow = isWalkingNow();
-    if (walkingNow != wasWalking) {
-      wasWalking = walkingNow;
-      oledDirty  = true;
-    }
+  bool walkingNow = isWalkingNow();
+  if (walkingNow != wasWalking) {
+    wasWalking = walkingNow;
+    oledDirty = true;
+  }
 
-    portENTER_CRITICAL(&stateMux);
-    netSnap.workoutMode = workoutMode;
-    netSnap.activeEx    = activeEx;
-    netSnap.walkingNow  = walkingNow;
-    netSnap.lastConf    = lastConf;
-    netSnap.dailySteps  = dailySteps;
-    netSnap.squatReps   = squatReps;
-    netSnap.jjReps      = jjReps;
-    portEXIT_CRITICAL(&stateMux);
+  syncNetSnapshot(walkingNow);
 
-    if (oledDirty) {
-      renderOled();
-    }
+  if (oledDirty) {
+    renderOled();
+  }
 
-    if ((int32_t)(micros() - nextSample) > (int32_t)SAMPLE_US) {
-      nextSample = micros() + SAMPLE_US;
-    }
+  if ((int32_t)(micros() - nextSample) > (int32_t)SAMPLE_US) {
+    nextSample = micros() + SAMPLE_US;
   }
 }
